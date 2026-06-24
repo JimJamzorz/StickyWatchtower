@@ -1,0 +1,243 @@
+import { useState } from 'react';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
+import { useMutation } from 'convex/react';
+
+import { api } from '@/convex/_generated/api';
+import { ThemedText } from '@/components/themed-text';
+import { Colors } from '@/constants/theme';
+import { useColorScheme } from '@/hooks/use-color-scheme';
+
+export default function LobbyScreen() {
+  const colorScheme = useColorScheme() ?? 'light';
+  const colors = Colors[colorScheme];
+  const router = useRouter();
+
+  const [displayName, setDisplayName] = useState('');
+  const [gameCode, setGameCode] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const createSession = useMutation(api.sessions.createSession);
+  const joinSession = useMutation(api.sessions.joinSession);
+
+  const canJoin = !loading && displayName.trim().length > 0 && gameCode.trim().length > 0;
+  const canCreate = !loading && displayName.trim().length > 0;
+
+  async function handleJoin() {
+    if (!canJoin) return;
+    setLoading(true);
+    try {
+      const { sessionId, userId } = await joinSession({
+        displayName: displayName.trim(),
+        code: gameCode.trim(),
+      });
+      router.push({
+        pathname: '/(tabs)/game',
+        params: { sessionId, userId, code: gameCode.trim(), role: 'player' },
+      });
+    } catch (e: unknown) {
+      Alert.alert('Could not join', e instanceof Error ? e.message : 'Something went wrong');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleBeStoryteller() {
+    if (!canCreate) return;
+    setLoading(true);
+    try {
+      const { sessionId, userId, code } = await createSession({
+        displayName: displayName.trim(),
+      });
+      router.push({
+        pathname: '/(tabs)/game',
+        params: { sessionId, userId, code, role: 'storyteller' },
+      });
+    } catch (e: unknown) {
+      Alert.alert('Could not create session', e instanceof Error ? e.message : 'Something went wrong');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const inputStyle = [
+    styles.input,
+    {
+      color: colors.text,
+      borderColor: colors.icon,
+      backgroundColor: colorScheme === 'dark' ? '#1f2224' : '#f5f5f5',
+    },
+  ];
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <View style={styles.container}>
+          <View style={styles.header}>
+            <ThemedText type="title" style={styles.title}>
+              Sticky Watchtower
+            </ThemedText>
+          </View>
+
+          <View style={styles.form}>
+            <ThemedText type="defaultSemiBold" style={styles.label}>
+              Display Name
+            </ThemedText>
+            <TextInput
+              style={inputStyle}
+              placeholder="Enter your name"
+              placeholderTextColor={colors.icon}
+              value={displayName}
+              onChangeText={setDisplayName}
+              autoCapitalize="words"
+              returnKeyType="next"
+              editable={!loading}
+            />
+
+            <View style={styles.divider} />
+
+            <ThemedText type="defaultSemiBold" style={styles.label}>
+              Game Code
+            </ThemedText>
+            <TextInput
+              style={[inputStyle, styles.codeInput]}
+              placeholder="Enter code to join"
+              placeholderTextColor={colors.icon}
+              value={gameCode}
+              onChangeText={(t) => setGameCode(t.toUpperCase())}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              returnKeyType="go"
+              onSubmitEditing={canJoin ? handleJoin : undefined}
+              editable={!loading}
+            />
+
+            <Pressable
+              style={[styles.button, styles.joinButton, !canJoin && styles.buttonDisabled]}
+              onPress={handleJoin}
+              disabled={!canJoin}>
+              <ThemedText style={[styles.buttonText, styles.joinButtonText]}>
+                {loading ? 'Joining…' : 'Join Game'}
+              </ThemedText>
+            </Pressable>
+
+            <View style={styles.orRow}>
+              <View style={[styles.orLine, { backgroundColor: colors.icon }]} />
+              <ThemedText style={[styles.orText, { color: colors.icon }]}>or</ThemedText>
+              <View style={[styles.orLine, { backgroundColor: colors.icon }]} />
+            </View>
+
+            <Pressable
+              style={[
+                styles.button,
+                styles.storytellerButton,
+                { borderColor: colors.tint },
+                !canCreate && styles.buttonDisabled,
+              ]}
+              onPress={handleBeStoryteller}
+              disabled={!canCreate}>
+              <ThemedText style={[styles.buttonText, { color: colors.tint }]}>
+                {loading ? 'Creating…' : 'Be the Storyteller'}
+              </ThemedText>
+            </Pressable>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: {
+    flex: 1,
+  },
+  flex: {
+    flex: 1,
+  },
+  container: {
+    flex: 1,
+    paddingHorizontal: 28,
+    justifyContent: 'center',
+    gap: 32,
+  },
+  header: {
+    alignItems: 'center',
+  },
+  title: {
+    fontSize: 36,
+    lineHeight: 44,
+    textAlign: 'center',
+  },
+  form: {
+    gap: 10,
+  },
+  label: {
+    marginBottom: 2,
+  },
+  input: {
+    height: 50,
+    borderWidth: 1.5,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    fontSize: 16,
+  },
+  codeInput: {
+    letterSpacing: 2,
+    fontSize: 18,
+    fontWeight: '600',
+  },
+  divider: {
+    height: 20,
+  },
+  button: {
+    height: 52,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+  },
+  joinButton: {
+    backgroundColor: '#0a7ea4',
+  },
+  storytellerButton: {
+    borderWidth: 2,
+  },
+  buttonDisabled: {
+    opacity: 0.35,
+  },
+  buttonText: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  joinButtonText: {
+    color: '#fff',
+  },
+  orRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginVertical: 4,
+  },
+  orLine: {
+    flex: 1,
+    height: 1,
+    opacity: 0.4,
+  },
+  orText: {
+    fontSize: 13,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+  },
+});
