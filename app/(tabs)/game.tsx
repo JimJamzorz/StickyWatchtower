@@ -1,26 +1,30 @@
+import { Ionicons } from '@expo/vector-icons';
+import { useMutation, useQuery } from 'convex/react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   LayoutAnimation,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
+  TextInput,
   UIManager,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useLocalSearchParams } from 'expo-router';
-import { useMutation, useQuery } from 'convex/react';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
-import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { api } from '@/convex/_generated/api';
-import type { Id } from '@/convex/_generated/dataModel';
+import { BagTab } from '@/components/bag-tab';
+import { ScriptTab } from '@/components/script-tab';
 import { ThemedText } from '@/components/themed-text';
 import { Colors } from '@/constants/theme';
+import { api } from '@/convex/_generated/api';
+import type { Id } from '@/convex/_generated/dataModel';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 
 if (Platform.OS === 'android') {
@@ -59,10 +63,12 @@ function FilledSeat({
   player,
   isMe,
   textColor,
+  onPress,
 }: {
   player: PlayerRecord;
   isMe: boolean;
   textColor: string;
+  onPress?: () => void;
 }) {
   const scale = useSharedValue(0);
 
@@ -77,20 +83,26 @@ function FilledSeat({
 
   return (
     <Animated.View style={[styles.filledWrap, animStyle]}>
-      <View
-        style={[
-          styles.bubble,
-          { backgroundColor: avatarColor(player._id) },
-          isMe && styles.meBubble,
-        ]}
+      <Pressable
+        onPress={onPress}
+        disabled={!onPress}
+        style={({ pressed }) => ({ alignItems: 'center', opacity: onPress && pressed ? 0.7 : 1 })}
       >
-        <ThemedText style={styles.initial}>
-          {player.displayName[0].toUpperCase()}
+        <View
+          style={[
+            styles.bubble,
+            { backgroundColor: avatarColor(player._id) },
+            isMe && styles.meBubble,
+          ]}
+        >
+          <ThemedText style={styles.initial}>
+            {player.displayName[0].toUpperCase()}
+          </ThemedText>
+        </View>
+        <ThemedText numberOfLines={1} style={[styles.playerName, { color: textColor }]}>
+          {isMe ? `${player.displayName} (you)` : player.displayName}
         </ThemedText>
-      </View>
-      <ThemedText numberOfLines={1} style={[styles.playerName, { color: textColor }]}>
-        {isMe ? `${player.displayName} (you)` : player.displayName}
-      </ThemedText>
+      </Pressable>
     </Animated.View>
   );
 }
@@ -98,13 +110,13 @@ function FilledSeat({
 // ─── EmptySeat ────────────────────────────────────────────────────────────────
 
 function EmptySeat({
-  canClaim,
-  onClaim,
+  canInteract,
+  onPress,
   borderColor,
   claimColor,
 }: {
-  canClaim: boolean;
-  onClaim: () => void;
+  canInteract: boolean;
+  onPress: () => void;
   borderColor: string;
   claimColor: string;
 }) {
@@ -112,14 +124,14 @@ function EmptySeat({
     <Pressable
       style={({ pressed }) => [
         styles.emptySeat,
-        canClaim
+        canInteract
           ? { borderColor: claimColor, opacity: pressed ? 0.55 : 1 }
           : { borderColor, opacity: 0.35 },
       ]}
-      onPress={canClaim ? onClaim : undefined}
-      disabled={!canClaim}
+      onPress={canInteract ? onPress : undefined}
+      disabled={!canInteract}
     >
-      {canClaim && (
+      {canInteract && (
         <ThemedText style={[styles.emptyPlus, { color: claimColor }]}>+</ThemedText>
       )}
     </Pressable>
@@ -140,6 +152,9 @@ function Seat({
   isMe,
   canClaim,
   onClaim,
+  canFill,
+  onFill,
+  onPressPlayer,
   textColor,
   borderColor,
   claimColor,
@@ -153,6 +168,9 @@ function Seat({
   isMe: boolean;
   canClaim: boolean;
   onClaim: () => void;
+  canFill: boolean;
+  onFill: () => void;
+  onPressPlayer?: () => void;
   textColor: string;
   borderColor: string;
   claimColor: string;
@@ -177,11 +195,11 @@ function Seat({
   return (
     <Animated.View style={[styles.seatWrap, animStyle]}>
       {player ? (
-        <FilledSeat player={player} isMe={isMe} textColor={textColor} />
+        <FilledSeat player={player} isMe={isMe} textColor={textColor} onPress={onPressPlayer} />
       ) : (
         <EmptySeat
-          canClaim={canClaim}
-          onClaim={onClaim}
+          canInteract={canClaim || canFill}
+          onPress={canClaim ? onClaim : onFill}
           borderColor={borderColor}
           claimColor={claimColor}
         />
@@ -201,12 +219,20 @@ export default function LobbyScreen() {
   }>();
 
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const colorScheme = useColorScheme() ?? 'light';
   const colors = Colors[colorScheme];
   const isStoryteller = role === 'storyteller';
 
   const [area, setArea] = useState({ w: 0, h: 0 });
   const [codeVisible, setCodeVisible] = useState(true);
+  const [activeTab, setActiveTab] = useState<'circle' | 'script' | 'bag'>('circle');
+  const [leaveConfirmVisible, setLeaveConfirmVisible] = useState(false);
+  const [fillerSeat, setFillerSeat] = useState<number | null>(null);
+  const [fillerName, setFillerName] = useState('');
+  const [selectedPlayer, setSelectedPlayer] = useState<PlayerRecord | null>(null);
+  const [messagingPlayer, setMessagingPlayer] = useState<PlayerRecord | null>(null);
+  const [messageText, setMessageText] = useState('');
 
   const session = useQuery(api.sessions.getSessionById, {
     sessionId: sessionId as Id<'sessions'>,
@@ -217,6 +243,16 @@ export default function LobbyScreen() {
 
   const setSeatCount = useMutation(api.sessions.setSeatCount);
   const claimSeat = useMutation(api.sessions.claimSeat);
+  const leaveSession = useMutation(api.sessions.leaveSession);
+  const addSeatFiller = useMutation(api.sessions.addSeatFiller);
+  const kickPlayer = useMutation(api.sessions.kickPlayer);
+  const sendMessage = useMutation(api.sessions.sendMessage);
+  const dismissMessage = useMutation(api.sessions.dismissMessage);
+
+  const myMessages = useQuery(api.sessions.getMyMessages, {
+    userId: userId as Id<'users'>,
+  });
+  const currentMessage = !isStoryteller ? (myMessages?.[0] ?? null) : null;
 
   const seatCount = session?.seatCount ?? 4;
   const storyteller = players?.find((p) => p.isStoryteller);
@@ -224,12 +260,24 @@ export default function LobbyScreen() {
   const myPlayer = players?.find((p) => p._id === userId);
   const isSeated = myPlayer?.seatIndex !== undefined;
   const unseated = circlePlayers.filter((p) => p.seatIndex === undefined);
+  const seatedCount = circlePlayers.filter((p) => p.seatIndex !== undefined).length;
+  const allSeatsFilled = unseated.length === 0 && seatedCount === seatCount;
+  const scriptReady = (session?.script?.length ?? 0) > 0;
+  const bagReady = (session?.bag?.length ?? 0) === seatCount;
+  const canStart = allSeatsFilled && scriptReady && bagReady;
+  const startHint = !allSeatsFilled
+    ? `${seatCount - seatedCount} seat${seatCount - seatedCount !== 1 ? 's' : ''} still empty`
+    : !scriptReady
+    ? 'Set up the Script tab first'
+    : !bagReady
+    ? 'Fill the Bag tab first'
+    : null;
 
   const maxOccupied = circlePlayers.reduce(
     (m, p) => Math.max(m, p.seatIndex ?? -1),
     -1,
   );
-  const minSeats = Math.max(2, maxOccupied + 1);
+  const minSeats = Math.max(5, maxOccupied + 1);
 
   // Circle geometry — derived from the measured container size
   const cx = area.w / 2;
@@ -243,8 +291,18 @@ export default function LobbyScreen() {
 
   async function handleSetSeats(delta: number) {
     const next = seatCount + delta;
-    if (next < minSeats || next > 12) return;
+    if (next < minSeats || next > 15) return;
     await setSeatCount({ sessionId: sessionId as Id<'sessions'>, seatCount: next });
+  }
+
+  function confirmLeave() {
+    setLeaveConfirmVisible(true);
+  }
+
+  async function handleLeave() {
+    setLeaveConfirmVisible(false);
+    await leaveSession({ userId: userId as Id<'users'> });
+    router.replace('/');
   }
 
   async function handleClaimSeat(seatIndex: number) {
@@ -256,8 +314,59 @@ export default function LobbyScreen() {
     });
   }
 
+  // Navigate home if kicked
+  useEffect(() => {
+    if (players !== undefined && !isStoryteller && !players.some((p) => p._id === userId)) {
+      router.replace('/');
+    }
+  }, [players, userId, isStoryteller, router]);
+
+  async function handleKick() {
+    if (!selectedPlayer) return;
+    const target = selectedPlayer;
+    setSelectedPlayer(null);
+    await kickPlayer({ userId: target._id as Id<'users'> });
+  }
+
+  function handleOpenMessage() {
+    setMessagingPlayer(selectedPlayer);
+    setSelectedPlayer(null);
+    setMessageText('');
+  }
+
+  async function handleSendMessage() {
+    if (!messagingPlayer || !messageText.trim()) return;
+    await sendMessage({
+      sessionId: sessionId as Id<'sessions'>,
+      toUserId: messagingPlayer._id as Id<'users'>,
+      text: messageText.trim(),
+    });
+    setMessagingPlayer(null);
+    setMessageText('');
+  }
+
+  async function handleAddFiller() {
+    if (fillerSeat === null || !fillerName.trim()) return;
+    await addSeatFiller({
+      sessionId: sessionId as Id<'sessions'>,
+      displayName: fillerName.trim(),
+      seatIndex: fillerSeat,
+    });
+    setFillerSeat(null);
+    setFillerName('');
+  }
+
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
+
+      {/* ── Leave button ───────────────────────────────────────────── */}
+      <Pressable
+        style={[styles.leaveBtn, { top: insets.top + 10 }]}
+        onPress={confirmLeave}
+        hitSlop={12}
+      >
+        <Ionicons name="chevron-back" size={24} color={colors.icon} />
+      </Pressable>
 
       {/* ── Header ─────────────────────────────────────────────────── */}
       <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
@@ -297,10 +406,10 @@ export default function LobbyScreen() {
                     style={[
                       styles.stepBtn,
                       { borderColor: colors.icon },
-                      seatCount >= 12 && styles.stepBtnDisabled,
+                      seatCount >= 15 && styles.stepBtnDisabled,
                     ]}
                     onPress={() => handleSetSeats(1)}
-                    disabled={seatCount >= 12}
+                    disabled={seatCount >= 15}
                   >
                     <ThemedText style={[styles.stepLabel, { color: colors.text }]}>+</ThemedText>
                   </Pressable>
@@ -323,9 +432,9 @@ export default function LobbyScreen() {
         )}
       </View>
 
-      {/* ── Circle ─────────────────────────────────────────────────── */}
+      {/* ── Circle — stays mounted; hidden via display:none when script tab active ── */}
       <View
-        style={styles.circleArea}
+        style={[styles.circleArea, activeTab !== 'circle' && styles.hidden]}
         onLayout={(e) => {
           const { width, height } = e.nativeEvent.layout;
           setArea({ w: width, h: height });
@@ -346,6 +455,9 @@ export default function LobbyScreen() {
                 isMe={player?._id === userId}
                 canClaim={!isStoryteller && !isSeated && !player}
                 onClaim={() => handleClaimSeat(i)}
+                canFill={isStoryteller && !player}
+                onFill={() => { setFillerSeat(i); setFillerName(''); }}
+                onPressPlayer={isStoryteller && player ? () => setSelectedPlayer(player) : undefined}
                 textColor={colors.text}
                 borderColor={colors.icon}
                 claimColor={colors.tint}
@@ -354,54 +466,282 @@ export default function LobbyScreen() {
           })}
       </View>
 
-      {/* ── Footer ─────────────────────────────────────────────────── */}
-      <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
-        {isStoryteller ? (
-          <>
-            {unseated.length > 0 && (
-              <View style={styles.unseatedRow}>
-                <ThemedText style={[styles.unseatedLabel, { color: colors.icon }]}>
-                  Choosing a seat:
-                </ThemedText>
-                <View style={styles.badgeRow}>
-                  {unseated.map((p) => (
-                    <View
-                      key={p._id}
-                      style={[
-                        styles.badge,
-                        {
-                          backgroundColor:
-                            colorScheme === 'dark' ? '#2a2d30' : '#e8e8e8',
-                        },
-                      ]}
-                    >
-                      <ThemedText style={[styles.badgeText, { color: colors.text }]}>
-                        {p.displayName}
-                      </ThemedText>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            )}
-            <Pressable
-              style={[
-                styles.startBtn,
-                (unseated.length > 0 || circlePlayers.length === 0) &&
-                  styles.startBtnDisabled,
-              ]}
-              disabled={unseated.length > 0 || circlePlayers.length === 0}
-            >
-              <ThemedText style={styles.startBtnText}>Start Game</ThemedText>
-            </Pressable>
-          </>
-        ) : (
-          <ThemedText style={[styles.waitText, { color: colors.icon }]}>
-            {!isSeated
-              ? 'Tap an empty seat to join the circle'
-              : 'Waiting for the storyteller to start…'}
-          </ThemedText>
+      {/* ── Script tab content ─────────────────────────────────────── */}
+      <View style={[styles.scriptArea, activeTab !== 'script' && styles.hidden]}>
+        {session != null && (
+          <ScriptTab
+            key="st"
+            sessionId={sessionId as Id<'sessions'>}
+            currentScript={session.script ?? []}
+            currentScriptName={session.scriptName}
+            currentScriptAuthor={session.scriptAuthor}
+            colors={colors}
+            colorScheme={colorScheme}
+          />
         )}
       </View>
+
+      {/* ── Bag tab content ────────────────────────────────────────── */}
+      <View style={[styles.scriptArea, activeTab !== 'bag' && styles.hidden]}>
+        {session != null && (
+          <BagTab
+            key="bag"
+            sessionId={sessionId as Id<'sessions'>}
+            seatCount={session.seatCount ?? 8}
+            script={session.script ?? []}
+            currentBag={session.bag ?? []}
+            colors={colors}
+            colorScheme={colorScheme}
+          />
+        )}
+      </View>
+
+      {/* ── Footer — only shown on circle tab ──────────────────────── */}
+      {activeTab === 'circle' && (
+        <View style={[styles.footer, { paddingBottom: isStoryteller ? 8 : insets.bottom + 20 }]}>
+          {isStoryteller ? (
+            <>
+              {unseated.length > 0 && (
+                <View style={styles.unseatedRow}>
+                  <ThemedText style={[styles.unseatedLabel, { color: colors.icon }]}>
+                    Choosing a seat:
+                  </ThemedText>
+                  <View style={styles.badgeRow}>
+                    {unseated.map((p) => (
+                      <View
+                        key={p._id}
+                        style={[
+                          styles.badge,
+                          {
+                            backgroundColor:
+                              colorScheme === 'dark' ? '#2a2d30' : '#e8e8e8',
+                          },
+                        ]}
+                      >
+                        <ThemedText style={[styles.badgeText, { color: colors.text }]}>
+                          {p.displayName}
+                        </ThemedText>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              )}
+              {startHint && (
+                <ThemedText style={[styles.startHint, { color: colors.icon }]}>
+                  {startHint}
+                </ThemedText>
+              )}
+              <Pressable
+                style={[styles.startBtn, !canStart && styles.startBtnDisabled]}
+                disabled={!canStart}
+              >
+                <ThemedText style={styles.startBtnText}>Start Game</ThemedText>
+              </Pressable>
+            </>
+          ) : (
+            <ThemedText style={[styles.waitText, { color: colors.icon }]}>
+              {!isSeated
+                ? 'Tap an empty seat to join the circle'
+                : 'Waiting for the storyteller to start…'}
+            </ThemedText>
+          )}
+        </View>
+      )}
+
+      {/* ── Storyteller tab bar ────────────────────────────────────── */}
+      {isStoryteller && (
+        <View style={[
+          styles.tabBar,
+          { paddingBottom: insets.bottom, borderTopColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' },
+        ]}>
+          <Pressable style={styles.tabItem} onPress={() => setActiveTab('circle')}>
+            <Ionicons
+              name="ellipse-outline"
+              size={20}
+              color={activeTab === 'circle' ? colors.tint : colors.icon}
+            />
+            <ThemedText style={[styles.tabLabel, { color: activeTab === 'circle' ? colors.tint : colors.icon }]}>
+              Circle
+            </ThemedText>
+          </Pressable>
+          <Pressable style={styles.tabItem} onPress={() => setActiveTab('script')}>
+            <Ionicons
+              name="book-outline"
+              size={20}
+              color={activeTab === 'script' ? colors.tint : colors.icon}
+            />
+            <ThemedText style={[styles.tabLabel, { color: activeTab === 'script' ? colors.tint : colors.icon }]}>
+              Script
+            </ThemedText>
+          </Pressable>
+          <Pressable style={styles.tabItem} onPress={() => setActiveTab('bag')}>
+            <Ionicons
+              name="dice-outline"
+              size={20}
+              color={activeTab === 'bag' ? colors.tint : colors.icon}
+            />
+            <ThemedText style={[styles.tabLabel, { color: activeTab === 'bag' ? colors.tint : colors.icon }]}>
+              Bag
+            </ThemedText>
+          </Pressable>
+        </View>
+      )}
+
+      {/* ── Player action sheet (storyteller) ─────────────────────── */}
+      <Modal visible={selectedPlayer !== null} transparent animationType="fade">
+        <Pressable style={styles.modalOverlay} onPress={() => setSelectedPlayer(null)}>
+          <View style={[styles.actionSheet, { backgroundColor: colors.background }]}>
+            <ThemedText style={[styles.actionSheetName, { color: colors.text }]}>
+              {selectedPlayer?.displayName}
+            </ThemedText>
+            <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+            <Pressable
+              style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              onPress={handleOpenMessage}
+            >
+              <Ionicons name="chatbubble-outline" size={20} color={colors.tint} />
+              <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>Message</ThemedText>
+            </Pressable>
+            <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+            <Pressable
+              style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              onPress={handleKick}
+            >
+              <Ionicons name="person-remove-outline" size={20} color="#EF4444" />
+              <ThemedText style={[styles.actionRowText, { color: '#EF4444' }]}>Kick from game</ThemedText>
+            </Pressable>
+            <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+            <Pressable
+              style={({ pressed }) => [styles.actionRow, styles.actionRowCancel, { opacity: pressed ? 0.6 : 1 }]}
+              onPress={() => setSelectedPlayer(null)}
+            >
+              <ThemedText style={[styles.actionRowText, { color: colors.icon }]}>Cancel</ThemedText>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Modal>
+
+      {/* ── Message compose modal (storyteller) ────────────────────── */}
+      <Modal visible={messagingPlayer !== null} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { backgroundColor: colors.background }]}>
+            <ThemedText style={styles.modalTitle}>
+              Message {messagingPlayer?.displayName}
+            </ThemedText>
+            <TextInput
+              style={[
+                styles.messageInput,
+                { color: colors.text, borderColor: colors.icon, backgroundColor: colorScheme === 'dark' ? '#1f2224' : '#f5f5f5' },
+              ]}
+              placeholder="Type a message…"
+              placeholderTextColor={colors.icon}
+              value={messageText}
+              onChangeText={setMessageText}
+              multiline
+              autoFocus
+              textAlignVertical="top"
+            />
+            <View style={styles.modalButtons}>
+              <Pressable
+                style={[styles.modalBtn, { borderColor: colors.icon }]}
+                onPress={() => setMessagingPlayer(null)}
+              >
+                <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Cancel</ThemedText>
+              </Pressable>
+              <Pressable
+                style={[styles.modalBtn, { backgroundColor: colors.tint, borderColor: colors.tint }, !messageText.trim() && styles.startBtnDisabled]}
+                onPress={handleSendMessage}
+                disabled={!messageText.trim()}
+              >
+                <ThemedText style={{ color: '#fff', fontWeight: '700' }}>Send</ThemedText>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Incoming message modal (player) ────────────────────────── */}
+      <Modal visible={currentMessage !== null} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { backgroundColor: colors.background }]}>
+            <ThemedText style={[styles.messageFrom, { color: colors.icon }]}>
+              Message from Storyteller
+            </ThemedText>
+            <ThemedText style={[styles.messageBody, { color: colors.text }]}>
+              {currentMessage?.text}
+            </ThemedText>
+            <Pressable
+              style={[styles.modalBtn, { backgroundColor: colors.tint, borderColor: colors.tint }]}
+              onPress={() => currentMessage && dismissMessage({ messageId: currentMessage._id })}
+            >
+              <ThemedText style={{ color: '#fff', fontWeight: '700' }}>Got it</ThemedText>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Seat filler modal ─────────────────────────────────────── */}
+      <Modal visible={fillerSeat !== null} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { backgroundColor: colors.background }]}>
+            <ThemedText style={styles.modalTitle}>Add Player to Seat {(fillerSeat ?? 0) + 1}</ThemedText>
+            <TextInput
+              style={[styles.fillerInput, { color: colors.text, borderColor: colors.icon, backgroundColor: colorScheme === 'dark' ? '#1f2224' : '#f5f5f5' }]}
+              placeholder="Player name"
+              placeholderTextColor={colors.icon}
+              value={fillerName}
+              onChangeText={setFillerName}
+              autoFocus
+              autoCapitalize="words"
+              returnKeyType="done"
+              onSubmitEditing={handleAddFiller}
+            />
+            <View style={styles.modalButtons}>
+              <Pressable
+                style={[styles.modalBtn, { borderColor: colors.icon }]}
+                onPress={() => { setFillerSeat(null); setFillerName(''); }}
+              >
+                <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Cancel</ThemedText>
+              </Pressable>
+              <Pressable
+                style={[styles.modalBtn, { backgroundColor: colors.tint, borderColor: colors.tint }, !fillerName.trim() && styles.startBtnDisabled]}
+                onPress={handleAddFiller}
+                disabled={!fillerName.trim()}
+              >
+                <ThemedText style={{ color: '#fff', fontWeight: '700' }}>Add</ThemedText>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Leave confirmation modal ───────────────────────────────── */}
+      <Modal visible={leaveConfirmVisible} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { backgroundColor: colors.background }]}>
+            <ThemedText style={styles.modalTitle}>Leave Game?</ThemedText>
+            <ThemedText style={[styles.modalBody, { color: colors.icon }]}>
+              {isStoryteller
+                ? 'This will end the session for all players.'
+                : 'You will be removed from the game.'}
+            </ThemedText>
+            <View style={styles.modalButtons}>
+              <Pressable
+                style={[styles.modalBtn, { borderColor: colors.icon }]}
+                onPress={() => setLeaveConfirmVisible(false)}
+              >
+                <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Cancel</ThemedText>
+              </Pressable>
+              <Pressable
+                style={[styles.modalBtn, styles.modalBtnDestructive]}
+                onPress={handleLeave}
+              >
+                <ThemedText style={styles.modalBtnDestructiveText}>Leave</ThemedText>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
     </View>
   );
@@ -411,6 +751,14 @@ export default function LobbyScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+
+  // Leave button
+  leaveBtn: {
+    position: 'absolute',
+    left: 16,
+    zIndex: 10,
+    padding: 4,
+  },
 
   // Header
   header: {
@@ -554,6 +902,18 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '500',
   },
+  fillerInput: {
+    height: 48,
+    borderWidth: 1.5,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    fontSize: 16,
+  },
+  startHint: {
+    fontSize: 12,
+    textAlign: 'center',
+    fontWeight: '500',
+  },
   startBtn: {
     height: 52,
     borderRadius: 12,
@@ -571,5 +931,105 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 13,
     paddingBottom: 4,
+  },
+
+  // Script area (mirrors circleArea but for the script tab)
+  scriptArea: { flex: 1 },
+
+  // Hide without unmounting (preserves circle animation state)
+  hidden: { display: 'none' },
+
+  // Leave confirmation modal
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 32,
+  },
+  modalBox: {
+    width: '100%',
+    borderRadius: 16,
+    padding: 24,
+    gap: 12,
+  },
+  modalTitle: { fontSize: 18, fontWeight: '700', textAlign: 'center' },
+  modalBody: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
+  modalButtons: { flexDirection: 'row', gap: 12, marginTop: 4 },
+  modalBtn: {
+    flex: 1,
+    height: 48,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalBtnDestructive: { backgroundColor: '#EF4444', borderColor: '#EF4444' },
+  modalBtnDestructiveText: { color: '#fff', fontWeight: '700', fontSize: 15 },
+
+  // Player action sheet
+  actionSheet: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingBottom: 32,
+    marginTop: 'auto',
+  },
+  actionSheetName: {
+    fontSize: 15,
+    fontWeight: '700',
+    textAlign: 'center',
+    paddingVertical: 16,
+    paddingHorizontal: 20,
+  },
+  actionDivider: { height: StyleSheet.hairlineWidth },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+  },
+  actionRowCancel: { justifyContent: 'center' },
+  actionRowText: { fontSize: 16, fontWeight: '500' },
+
+  // Message modals
+  messageInput: {
+    height: 120,
+    borderWidth: 1.5,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 15,
+  },
+  messageFrom: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+    textAlign: 'center',
+  },
+  messageBody: {
+    fontSize: 16,
+    lineHeight: 24,
+    textAlign: 'center',
+    paddingVertical: 4,
+  },
+
+  // Storyteller tab bar
+  tabBar: {
+    flexDirection: 'row',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 4,
+  },
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 6,
+    gap: 2,
+  },
+  tabLabel: {
+    fontSize: 11,
+    fontWeight: '600',
   },
 });

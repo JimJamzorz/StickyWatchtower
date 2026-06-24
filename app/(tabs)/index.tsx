@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useRouter } from 'expo-router';
+import { skipToken, useMutation, useQuery } from 'convex/react';
+import { useEffect, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -9,15 +11,13 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { useMutation } from 'convex/react';
 
 import { api } from '@/convex/_generated/api';
 import { ThemedText } from '@/components/themed-text';
 import { Colors } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 
-export default function LobbyScreen() {
+export default function HomeScreen() {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = Colors[colorScheme];
   const router = useRouter();
@@ -25,6 +25,34 @@ export default function LobbyScreen() {
   const [displayName, setDisplayName] = useState('');
   const [gameCode, setGameCode] = useState('');
   const [loading, setLoading] = useState(false);
+  const [deviceId, setDeviceId] = useState<string | null>(null);
+
+  useEffect(() => {
+    async function load() {
+      if (Platform.OS === 'ios') {
+        const { getIosIdForVendorAsync } = await import('expo-application');
+        setDeviceId(await getIosIdForVendorAsync());
+      } else if (Platform.OS === 'android') {
+        const { getAndroidId } = await import('expo-application');
+        setDeviceId(getAndroidId());
+      } else {
+        // Web: persist a UUID in localStorage
+        const KEY = 'swt_device_id';
+        let id = localStorage.getItem(KEY);
+        if (!id) {
+          id = crypto.randomUUID();
+          localStorage.setItem(KEY, id);
+        }
+        setDeviceId(id);
+      }
+    }
+    load();
+  }, []);
+
+  const activeSession = useQuery(
+    api.sessions.findActiveSession,
+    deviceId ? { deviceId } : skipToken,
+  );
 
   const createSession = useMutation(api.sessions.createSession);
   const joinSession = useMutation(api.sessions.joinSession);
@@ -39,6 +67,7 @@ export default function LobbyScreen() {
       const { sessionId, userId } = await joinSession({
         displayName: displayName.trim(),
         code: gameCode.trim(),
+        deviceId: deviceId ?? undefined,
       });
       router.push({
         pathname: '/(tabs)/game',
@@ -57,6 +86,7 @@ export default function LobbyScreen() {
     try {
       const { sessionId, userId, code } = await createSession({
         displayName: displayName.trim(),
+        deviceId: deviceId ?? undefined,
       });
       router.push({
         pathname: '/(tabs)/game',
@@ -67,6 +97,19 @@ export default function LobbyScreen() {
     } finally {
       setLoading(false);
     }
+  }
+
+  function handleRejoin() {
+    if (!activeSession) return;
+    router.push({
+      pathname: '/(tabs)/game',
+      params: {
+        sessionId: activeSession.sessionId,
+        userId: activeSession.userId,
+        code: activeSession.code,
+        role: activeSession.role,
+      },
+    });
   }
 
   const inputStyle = [
@@ -89,6 +132,30 @@ export default function LobbyScreen() {
               Sticky Watchtower
             </ThemedText>
           </View>
+
+          {/* Rejoin card */}
+          {activeSession && (
+            <Pressable
+              style={[
+                styles.rejoinCard,
+                { backgroundColor: colorScheme === 'dark' ? '#1a2a1a' : '#f0faf0', borderColor: '#10B981' },
+              ]}
+              onPress={handleRejoin}
+            >
+              <View style={styles.rejoinLeft}>
+                <ThemedText style={[styles.rejoinLabel, { color: '#10B981' }]}>
+                  RESUME GAME
+                </ThemedText>
+                <ThemedText style={[styles.rejoinCode, { color: colors.text }]}>
+                  {activeSession.code}
+                </ThemedText>
+                <ThemedText style={[styles.rejoinName, { color: colors.icon }]}>
+                  {activeSession.role === 'storyteller' ? 'Storyteller' : 'Player'} · {activeSession.displayName}
+                </ThemedText>
+              </View>
+              <ThemedText style={[styles.rejoinChevron, { color: '#10B981' }]}>›</ThemedText>
+            </Pressable>
+          )}
 
           <View style={styles.form}>
             <ThemedText type="defaultSemiBold" style={styles.label}>
@@ -159,32 +226,35 @@ export default function LobbyScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: {
-    flex: 1,
-  },
-  flex: {
-    flex: 1,
-  },
+  safe: { flex: 1 },
+  flex: { flex: 1 },
   container: {
     flex: 1,
     paddingHorizontal: 28,
     justifyContent: 'center',
     gap: 32,
   },
-  header: {
+  header: { alignItems: 'center' },
+  title: { fontSize: 36, lineHeight: 44, textAlign: 'center' },
+
+  // Rejoin card
+  rejoinCard: {
+    flexDirection: 'row',
     alignItems: 'center',
+    borderWidth: 1.5,
+    borderRadius: 14,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
   },
-  title: {
-    fontSize: 36,
-    lineHeight: 44,
-    textAlign: 'center',
-  },
-  form: {
-    gap: 10,
-  },
-  label: {
-    marginBottom: 2,
-  },
+  rejoinLeft: { flex: 1, gap: 2 },
+  rejoinLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 1.2 },
+  rejoinCode: { fontSize: 28, fontWeight: '800', letterSpacing: 6 },
+  rejoinName: { fontSize: 13 },
+  rejoinChevron: { fontSize: 32, fontWeight: '300', marginLeft: 8 },
+
+  // Form
+  form: { gap: 10 },
+  label: { marginBottom: 2 },
   input: {
     height: 50,
     borderWidth: 1.5,
@@ -192,14 +262,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     fontSize: 16,
   },
-  codeInput: {
-    letterSpacing: 2,
-    fontSize: 18,
-    fontWeight: '600',
-  },
-  divider: {
-    height: 20,
-  },
+  codeInput: { letterSpacing: 2, fontSize: 18, fontWeight: '600' },
+  divider: { height: 20 },
   button: {
     height: 52,
     borderRadius: 12,
@@ -207,33 +271,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginTop: 4,
   },
-  joinButton: {
-    backgroundColor: '#0a7ea4',
-  },
-  storytellerButton: {
-    borderWidth: 2,
-  },
-  buttonDisabled: {
-    opacity: 0.35,
-  },
-  buttonText: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  joinButtonText: {
-    color: '#fff',
-  },
+  joinButton: { backgroundColor: '#0a7ea4' },
+  storytellerButton: { borderWidth: 2 },
+  buttonDisabled: { opacity: 0.35 },
+  buttonText: { fontSize: 16, fontWeight: '700' },
+  joinButtonText: { color: '#fff' },
   orRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     marginVertical: 4,
   },
-  orLine: {
-    flex: 1,
-    height: 1,
-    opacity: 0.4,
-  },
+  orLine: { flex: 1, height: 1, opacity: 0.4 },
   orText: {
     fontSize: 13,
     fontWeight: '600',

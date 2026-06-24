@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 
 const CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const MAX_SEATS = 12;
+const MAX_SEATS = 15;
 
 function generateCode(): string {
   return Array.from(
@@ -12,13 +12,28 @@ function generateCode(): string {
 }
 
 export const createSession = mutation({
-  args: { displayName: v.string() },
+  args: { displayName: v.string(), deviceId: v.optional(v.string()) },
   returns: v.object({
     sessionId: v.id("sessions"),
     userId: v.id("users"),
     code: v.string(),
   }),
-  handler: async (ctx, { displayName }) => {
+  handler: async (ctx, { displayName, deviceId }) => {
+    // Clean up sessions older than 24 hours and their players
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    const oldSessions = await ctx.db
+      .query("sessions")
+      .filter((q) => q.lt(q.field("_creationTime"), cutoff))
+      .collect();
+    for (const session of oldSessions) {
+      const users = await ctx.db
+        .query("users")
+        .withIndex("by_session", (q) => q.eq("sessionId", session._id))
+        .collect();
+      for (const user of users) await ctx.db.delete(user._id);
+      await ctx.db.delete(session._id);
+    }
+
     let code: string;
     do {
       code = generateCode();
@@ -32,25 +47,25 @@ export const createSession = mutation({
     const sessionId = await ctx.db.insert("sessions", {
       code,
       status: "lobby",
-      seatCount: 8,
+      seatCount: 5,
     });
     const userId = await ctx.db.insert("users", {
       displayName,
       sessionId,
       isStoryteller: true,
-      // storyteller has no seatIndex — they are not in the circle
+      deviceId,
     });
     return { sessionId, userId, code };
   },
 });
 
 export const joinSession = mutation({
-  args: { displayName: v.string(), code: v.string() },
+  args: { displayName: v.string(), code: v.string(), deviceId: v.optional(v.string()) },
   returns: v.object({
     sessionId: v.id("sessions"),
     userId: v.id("users"),
   }),
-  handler: async (ctx, { displayName, code }) => {
+  handler: async (ctx, { displayName, code, deviceId }) => {
     const session = await ctx.db
       .query("sessions")
       .withIndex("by_code", (q) => q.eq("code", code))
@@ -60,11 +75,21 @@ export const joinSession = mutation({
     if (session.status !== "lobby")
       throw new Error("This session is not accepting new players");
 
+    // If this device was already in the session, return the existing user
+    if (deviceId) {
+      const existing = await ctx.db
+        .query("users")
+        .withIndex("by_device", (q) => q.eq("deviceId", deviceId))
+        .filter((q) => q.eq(q.field("sessionId"), session._id))
+        .first();
+      if (existing) return { sessionId: session._id, userId: existing._id };
+    }
+
     const userId = await ctx.db.insert("users", {
       displayName,
       sessionId: session._id,
       isStoryteller: false,
-      // seatIndex left undefined — player picks their seat on the lobby screen
+      deviceId,
     });
     return { sessionId: session._id, userId };
   },
@@ -74,7 +99,7 @@ export const setSeatCount = mutation({
   args: { sessionId: v.id("sessions"), seatCount: v.number() },
   returns: v.null(),
   handler: async (ctx, { sessionId, seatCount }) => {
-    if (seatCount < 2 || seatCount > MAX_SEATS)
+    if (seatCount < 5 || seatCount > MAX_SEATS)
       throw new Error(`Seat count must be between 2 and ${MAX_SEATS}`);
 
     const players = await ctx.db
@@ -141,6 +166,10 @@ export const getSessionById = query({
         v.literal("ended"),
       ),
       seatCount: v.optional(v.number()),
+      script: v.optional(v.array(v.string())),
+      scriptName: v.optional(v.string()),
+      scriptAuthor: v.optional(v.string()),
+      bag: v.optional(v.array(v.string())),
     }),
     v.null(),
   ),
@@ -159,6 +188,7 @@ export const listPlayers = query({
       sessionId: v.id("sessions"),
       isStoryteller: v.boolean(),
       seatIndex: v.optional(v.number()),
+      deviceId: v.optional(v.string()),
     }),
   ),
   handler: async (ctx, { sessionId }) => {
@@ -166,6 +196,164 @@ export const listPlayers = query({
       .query("users")
       .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
       .collect();
+  },
+});
+
+export const findActiveSession = query({
+  args: { deviceId: v.string() },
+  returns: v.union(
+    v.object({
+      sessionId: v.id("sessions"),
+      userId: v.id("users"),
+      code: v.string(),
+      role: v.union(v.literal("storyteller"), v.literal("player")),
+      displayName: v.string(),
+    }),
+    v.null(),
+  ),
+  handler: async (ctx, { deviceId }) => {
+    const user = await ctx.db
+      .query("users")
+      .withIndex("by_device", (q) => q.eq("deviceId", deviceId))
+      .order("desc")
+      .first();
+
+    if (!user) return null;
+
+    const session = await ctx.db.get(user.sessionId);
+    if (!session || session.status === "ended") return null;
+
+    return {
+      sessionId: user.sessionId,
+      userId: user._id,
+      code: session.code,
+      role: user.isStoryteller ? ("storyteller" as const) : ("player" as const),
+      displayName: user.displayName,
+    };
+  },
+});
+
+export const leaveSession = mutation({
+  args: { userId: v.id("users") },
+  returns: v.null(),
+  handler: async (ctx, { userId }) => {
+    const user = await ctx.db.get(userId);
+    if (!user) return null;
+
+    if (user.isStoryteller) {
+      const users = await ctx.db
+        .query("users")
+        .withIndex("by_session", (q) => q.eq("sessionId", user.sessionId))
+        .collect();
+      for (const u of users) await ctx.db.delete(u._id);
+      await ctx.db.delete(user.sessionId);
+    } else {
+      await ctx.db.delete(userId);
+    }
+    return null;
+  },
+});
+
+export const setScript = mutation({
+  args: {
+    sessionId: v.id("sessions"),
+    script: v.array(v.string()),
+    scriptName: v.optional(v.string()),
+    scriptAuthor: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, script, scriptName, scriptAuthor }) => {
+    await ctx.db.patch(sessionId, { script, scriptName, scriptAuthor });
+    return null;
+  },
+});
+
+export const kickPlayer = mutation({
+  args: { userId: v.id("users") },
+  returns: v.null(),
+  handler: async (ctx, { userId }) => {
+    const user = await ctx.db.get(userId);
+    if (!user || user.isStoryteller) return null;
+    await ctx.db.delete(userId);
+    return null;
+  },
+});
+
+export const sendMessage = mutation({
+  args: {
+    sessionId: v.id("sessions"),
+    toUserId: v.id("users"),
+    text: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, toUserId, text }) => {
+    await ctx.db.insert("messages", { sessionId, toUserId, text });
+    return null;
+  },
+});
+
+export const getMyMessages = query({
+  args: { userId: v.id("users") },
+  returns: v.array(
+    v.object({
+      _id: v.id("messages"),
+      _creationTime: v.number(),
+      sessionId: v.id("sessions"),
+      toUserId: v.id("users"),
+      text: v.string(),
+    }),
+  ),
+  handler: async (ctx, { userId }) => {
+    return ctx.db
+      .query("messages")
+      .withIndex("by_recipient", (q) => q.eq("toUserId", userId))
+      .collect();
+  },
+});
+
+export const dismissMessage = mutation({
+  args: { messageId: v.id("messages") },
+  returns: v.null(),
+  handler: async (ctx, { messageId }) => {
+    await ctx.db.delete(messageId);
+    return null;
+  },
+});
+
+export const addSeatFiller = mutation({
+  args: {
+    sessionId: v.id("sessions"),
+    displayName: v.string(),
+    seatIndex: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, displayName, seatIndex }) => {
+    const session = await ctx.db.get(sessionId);
+    if (!session) throw new Error("Session not found");
+    if (seatIndex < 0 || seatIndex >= (session.seatCount ?? 5))
+      throw new Error("Invalid seat index");
+
+    const players = await ctx.db
+      .query("users")
+      .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
+      .collect();
+    if (players.some((p) => p.seatIndex === seatIndex))
+      throw new Error("Seat already taken");
+
+    await ctx.db.insert("users", { displayName, sessionId, isStoryteller: false, seatIndex });
+    return null;
+  },
+});
+
+export const setBag = mutation({
+  args: {
+    sessionId: v.id("sessions"),
+    bag: v.array(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, bag }) => {
+    await ctx.db.patch(sessionId, { bag });
+    return null;
   },
 });
 
@@ -182,6 +370,9 @@ export const getSession = query({
         v.literal("ended"),
       ),
       seatCount: v.optional(v.number()),
+      script: v.optional(v.array(v.string())),
+      scriptName: v.optional(v.string()),
+      scriptAuthor: v.optional(v.string()),
     }),
     v.null(),
   ),

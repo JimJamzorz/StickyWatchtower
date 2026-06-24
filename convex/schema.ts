@@ -10,12 +10,24 @@ export default defineSchema({
       v.literal("ended"),
     ),
     seatCount: v.optional(v.number()),
+    script: v.optional(v.array(v.string())),
+    scriptName: v.optional(v.string()),
+    scriptAuthor: v.optional(v.string()),
+    bag: v.optional(v.array(v.string())),
   }).index("by_code", ["code"]),
+
+  messages: defineTable({
+    sessionId: v.id("sessions"),
+    toUserId: v.id("users"),
+    text: v.string(),
+  }).index("by_recipient", ["toUserId"]),
 
   users: defineTable({
     displayName: v.string(),
     sessionId: v.id("sessions"),
     isStoryteller: v.boolean(),
-    seatIndex: v.optional(v.number()), // undefined until player picks a seat
-  }).index("by_session", ["sessionId"]),
+    seatIndex: v.optional(v.number()),
+    deviceId: v.optional(v.string()),
+  }).index("by_session", ["sessionId"])
+    .index("by_device", ["deviceId"]),
 });
