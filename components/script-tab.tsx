@@ -306,7 +306,7 @@ export function ScriptTab({
                 <ThemedText style={{ color: colors.icon }}>Cancel</ThemedText>
               </Pressable>
               <Pressable
-                style={[styles.modalBtn, { backgroundColor: colors.tint }]}
+                style={[styles.modalBtn, { backgroundColor: colors.primary }]}
                 onPress={handleImport}
               >
                 <ThemedText style={styles.modalBtnPrimaryText}>Import</ThemedText>

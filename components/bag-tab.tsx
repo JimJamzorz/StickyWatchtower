@@ -93,6 +93,22 @@ export function BagTab({
     }))
     .filter((s) => s.data.length > 0);
 
+  function handleShuffle() {
+    const next = new Set<string>();
+    for (const section of sections) {
+      const pool = [...section.data];
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      const needed = comp[section.title];
+      for (let i = 0; i < Math.min(needed, pool.length); i++) {
+        next.add(pool[i].id);
+      }
+    }
+    setSelected(next);
+  }
+
   function toggle(id: string) {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -251,15 +267,23 @@ export function BagTab({
             {totalSelected} / {totalRequired} selected
           </ThemedText>
         )}
-        <Pressable
-          style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
-          onPress={handleSave}
-          disabled={saving}
-        >
-          <ThemedText style={styles.saveBtnText}>
-            {saving ? 'Saving…' : 'Save Bag'}
-          </ThemedText>
-        </Pressable>
+        <View style={styles.btnGroup}>
+          <Pressable
+            style={({ pressed }) => [styles.shuffleBtn, { opacity: pressed ? 0.7 : 1 }]}
+            onPress={handleShuffle}
+          >
+            <ThemedText style={styles.shuffleBtnText}>Shuffle</ThemedText>
+          </Pressable>
+          <Pressable
+            style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
+            onPress={handleSave}
+            disabled={saving}
+          >
+            <ThemedText style={styles.saveBtnText}>
+              {saving ? 'Saving…' : 'Save Bag'}
+            </ThemedText>
+          </Pressable>
+        </View>
       </View>
     </View>
   );
@@ -349,6 +373,15 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   statusText: { fontSize: 13, fontWeight: '600' },
+  btnGroup: { flexDirection: 'row', gap: 8 },
+  shuffleBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: '#0a7ea4',
+  },
+  shuffleBtnText: { color: '#0a7ea4', fontSize: 14, fontWeight: '700' },
   saveBtn: {
     backgroundColor: '#0a7ea4',
     paddingHorizontal: 20,

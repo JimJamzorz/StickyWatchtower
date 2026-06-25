@@ -1,15 +1,20 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { useMutation, useQuery } from 'convex/react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
+  Image,
   LayoutAnimation,
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
+  Text,
   TextInput,
   UIManager,
+  Vibration,
   View,
 } from 'react-native';
 import Animated, {
@@ -20,9 +25,14 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BagTab } from '@/components/bag-tab';
+import { HistoryTab } from '@/components/history-tab';
+import { PlayerScriptTab } from '@/components/player-script-tab';
 import { ScriptTab } from '@/components/script-tab';
 import { ThemedText } from '@/components/themed-text';
+import { TodoTab } from '@/components/todo-tab';
+import { CHARACTER_MAP } from '@/constants/characters';
 import { Colors } from '@/constants/theme';
+import TOKEN_IMAGES from '@/constants/token-images';
 import { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
 import { useColorScheme } from '@/hooks/use-color-scheme';
@@ -36,6 +46,11 @@ if (Platform.OS === 'android') {
 const BUBBLE = 64;
 const BUBBLE_R = BUBBLE / 2;
 const WRAP_W = 88;
+
+const POINT_BUBBLE = 36;
+const POINT_BUBBLE_R = POINT_BUBBLE / 2;
+const POINT_WRAP = 54;
+const POINT_CIRCLE_SIZE = 256;
 
 const PALETTE = [
   '#6366F1', '#10B981', '#EF4444', '#8B5CF6',
@@ -54,6 +69,8 @@ type PlayerRecord = {
   displayName: string;
   isStoryteller: boolean;
   seatIndex?: number;
+  character?: string;
+  isDead?: boolean;
 };
 
 // ─── FilledSeat ───────────────────────────────────────────────────────────────
@@ -64,11 +81,15 @@ function FilledSeat({
   isMe,
   textColor,
   onPress,
+  showCharacter,
+  playerNotes,
 }: {
   player: PlayerRecord;
   isMe: boolean;
   textColor: string;
   onPress?: () => void;
+  showCharacter?: boolean;
+  playerNotes?: string[];
 }) {
   const scale = useSharedValue(0);
 
@@ -81,6 +102,11 @@ function FilledSeat({
     transform: [{ scale: scale.value }],
   }));
 
+  const token = showCharacter && player.character ? TOKEN_IMAGES[player.character] : null;
+  const charName = showCharacter && player.character
+    ? (CHARACTER_MAP.get(player.character)?.name ?? null)
+    : null;
+
   return (
     <Animated.View style={[styles.filledWrap, animStyle]}>
       <Pressable
@@ -88,20 +114,41 @@ function FilledSeat({
         disabled={!onPress}
         style={({ pressed }) => ({ alignItems: 'center', opacity: onPress && pressed ? 0.7 : 1 })}
       >
-        <View
-          style={[
-            styles.bubble,
-            { backgroundColor: avatarColor(player._id) },
-            isMe && styles.meBubble,
-          ]}
-        >
-          <ThemedText style={styles.initial}>
-            {player.displayName[0].toUpperCase()}
-          </ThemedText>
+        <View style={styles.bubbleWrap}>
+          {token ? (
+            <Image source={token} style={styles.tokenBubble} />
+          ) : (
+            <View
+              style={[
+                styles.bubble,
+                { backgroundColor: avatarColor(player._id) },
+                isMe && styles.meBubble,
+              ]}
+            >
+              <ThemedText style={styles.initial}>
+                {player.displayName[0].toUpperCase()}
+              </ThemedText>
+            </View>
+          )}
+          {player.isDead && (
+            <View style={styles.deadOverlay}>
+              <Ionicons name="skull" size={28} color="#fff" />
+            </View>
+          )}
         </View>
-        <ThemedText numberOfLines={1} style={[styles.playerName, { color: textColor }]}>
+        <ThemedText numberOfLines={1} style={[styles.playerName, { color: textColor }, player.isDead && styles.deadName]}>
           {isMe ? `${player.displayName} (you)` : player.displayName}
         </ThemedText>
+        {playerNotes && playerNotes.map((note, i) => (
+          <ThemedText key={i} numberOfLines={1} style={[styles.seatNote, { color: textColor }]}>
+            · {note}
+          </ThemedText>
+        ))}
+        {charName && (
+          <ThemedText numberOfLines={1} style={[styles.charTokenName, { color: textColor }]}>
+            {charName}
+          </ThemedText>
+        )}
       </Pressable>
     </Animated.View>
   );
@@ -155,6 +202,8 @@ function Seat({
   canFill,
   onFill,
   onPressPlayer,
+  showCharacter,
+  playerNotes,
   textColor,
   borderColor,
   claimColor,
@@ -171,6 +220,8 @@ function Seat({
   canFill: boolean;
   onFill: () => void;
   onPressPlayer?: () => void;
+  showCharacter?: boolean;
+  playerNotes?: string[];
   textColor: string;
   borderColor: string;
   claimColor: string;
@@ -195,7 +246,7 @@ function Seat({
   return (
     <Animated.View style={[styles.seatWrap, animStyle]}>
       {player ? (
-        <FilledSeat player={player} isMe={isMe} textColor={textColor} onPress={onPressPlayer} />
+        <FilledSeat player={player} isMe={isMe} textColor={textColor} onPress={onPressPlayer} showCharacter={showCharacter} playerNotes={playerNotes} />
       ) : (
         <EmptySeat
           canInteract={canClaim || canFill}
@@ -205,6 +256,68 @@ function Seat({
         />
       )}
     </Animated.View>
+  );
+}
+
+// ─── PointCircle ──────────────────────────────────────────────────────────────
+// Static (view-only) or interactive (tap to toggle highlighted seats).
+
+function PointCircle({
+  players,
+  seatCount,
+  highlighted,
+  onToggle,
+  colors,
+}: {
+  players: PlayerRecord[];
+  seatCount: number;
+  highlighted: Set<number>;
+  onToggle?: (i: number) => void;
+  colors: typeof Colors.light;
+}) {
+  const size = POINT_CIRCLE_SIZE;
+  const cx = size / 2;
+  const cy = size / 2;
+  const radius = size * 0.36;
+
+  return (
+    <View style={{ width: size, height: size, alignSelf: 'center' }}>
+      {Array.from({ length: seatCount }, (_, i) => {
+        const angle = (2 * Math.PI * i) / seatCount - Math.PI / 2;
+        const left = cx + radius * Math.cos(angle) - POINT_WRAP / 2;
+        const top = cy + radius * Math.sin(angle) - POINT_BUBBLE_R;
+        const player = players.find((p) => p.seatIndex === i);
+        const isHL = highlighted.has(i);
+        return (
+          <Pressable
+            key={i}
+            style={[styles.pointSeatWrap, { left, top }]}
+            onPress={() => onToggle?.(i)}
+            disabled={!onToggle}
+          >
+            <View
+              style={[
+                styles.pointBubble,
+                { backgroundColor: player ? avatarColor(player._id) : colors.icon + '22' },
+                isHL && styles.pointBubbleHL,
+              ]}
+            >
+              {player && (
+                <ThemedText style={styles.pointInitial}>
+                  {player.displayName[0].toUpperCase()}
+                </ThemedText>
+              )}
+            </View>
+            <ThemedText
+              numberOfLines={1}
+              style={[styles.pointName, { color: isHL ? '#F97316' : colors.text }]}
+            >
+              {player?.displayName ?? ''}
+            </ThemedText>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 
@@ -226,13 +339,25 @@ export default function LobbyScreen() {
 
   const [area, setArea] = useState({ w: 0, h: 0 });
   const [codeVisible, setCodeVisible] = useState(true);
-  const [activeTab, setActiveTab] = useState<'circle' | 'script' | 'bag'>('circle');
+  const [activeTab, setActiveTab] = useState<'circle' | 'script' | 'bag' | 'history' | 'todo'>('circle');
   const [leaveConfirmVisible, setLeaveConfirmVisible] = useState(false);
+  const [dismissedReceipts, setDismissedReceipts] = useState<Set<string>>(new Set());
   const [fillerSeat, setFillerSeat] = useState<number | null>(null);
   const [fillerName, setFillerName] = useState('');
   const [selectedPlayer, setSelectedPlayer] = useState<PlayerRecord | null>(null);
   const [messagingPlayer, setMessagingPlayer] = useState<PlayerRecord | null>(null);
   const [messageText, setMessageText] = useState('');
+  const [pointTarget, setPointTarget] = useState<PlayerRecord | null>(null);
+  const [pointSeats, setPointSeats] = useState<Set<number>>(new Set());
+  const [pointText, setPointText] = useState('');
+  const [playerPointVisible, setPlayerPointVisible] = useState(false);
+  const [playerPointSeats, setPlayerPointSeats] = useState<Set<number>>(new Set());
+  const [playerPointText, setPlayerPointText] = useState('');
+  const [replyText, setReplyText] = useState('');
+  const [replyTextVisible, setReplyTextVisible] = useState(false);
+  const [notesTarget, setNotesTarget] = useState<PlayerRecord | null>(null);
+  const [noteInput, setNoteInput] = useState('');
+  const [notes, setNotes] = useState<Record<string, string[]>>({});
 
   const session = useQuery(api.sessions.getSessionById, {
     sessionId: sessionId as Id<'sessions'>,
@@ -245,14 +370,31 @@ export default function LobbyScreen() {
   const claimSeat = useMutation(api.sessions.claimSeat);
   const leaveSession = useMutation(api.sessions.leaveSession);
   const addSeatFiller = useMutation(api.sessions.addSeatFiller);
+  const startGame = useMutation(api.sessions.startGame);
+  const sendTokenReveal = useMutation(api.sessions.sendTokenReveal);
+  const sendPointMessage = useMutation(api.sessions.sendPointMessage);
   const kickPlayer = useMutation(api.sessions.kickPlayer);
+  const setPlayerDead = useMutation(api.sessions.setPlayerDead);
   const sendMessage = useMutation(api.sessions.sendMessage);
-  const dismissMessage = useMutation(api.sessions.dismissMessage);
+  const acknowledgeMessage = useMutation(api.sessions.acknowledgeMessage);
+
 
   const myMessages = useQuery(api.sessions.getMyMessages, {
     userId: userId as Id<'users'>,
   });
-  const currentMessage = !isStoryteller ? (myMessages?.[0] ?? null) : null;
+  const sessionMessages = useQuery(
+    api.sessions.getSessionMessages,
+    { sessionId: sessionId as Id<'sessions'> },
+  );
+  const acknowledgedMessages = sessionMessages?.filter((m) => m.acknowledged) ?? [];
+  const currentMessage = myMessages?.[0] ?? null;
+
+  // Vibrate when a new message arrives
+  useEffect(() => {
+    if (currentMessage && Platform.OS !== 'web') {
+      Vibration.vibrate(1000);
+    }
+  }, [currentMessage?._id]);
 
   const seatCount = session?.seatCount ?? 4;
   const storyteller = players?.find((p) => p.isStoryteller);
@@ -273,6 +415,8 @@ export default function LobbyScreen() {
     ? 'Fill the Bag tab first'
     : null;
 
+  const isGameActive = session?.status === 'active';
+
   const maxOccupied = circlePlayers.reduce(
     (m, p) => Math.max(m, p.seatIndex ?? -1),
     -1,
@@ -283,6 +427,10 @@ export default function LobbyScreen() {
   const cx = area.w / 2;
   const cy = area.h / 2;
   const radius = Math.min(area.w * 0.40, area.h * 0.42);
+
+  async function handleStartGame() {
+    await startGame({ sessionId: sessionId as Id<'sessions'> });
+  }
 
   function toggleCode() {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -320,6 +468,122 @@ export default function LobbyScreen() {
       router.replace('/');
     }
   }, [players, userId, isStoryteller, router]);
+
+  // When game starts, move storyteller off the Bag tab
+  useEffect(() => {
+    if (isGameActive && activeTab === 'bag') setActiveTab('circle');
+  }, [isGameActive]);
+
+  // Load per-session notes from local storage
+  const notesKey = `player_notes_${sessionId}`;
+  useEffect(() => {
+    AsyncStorage.getItem(notesKey).then((json) => {
+      if (json) { try { setNotes(JSON.parse(json)); } catch {} }
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notesKey]);
+
+  function saveNotes(next: Record<string, string[]>) {
+    setNotes(next);
+    AsyncStorage.setItem(notesKey, JSON.stringify(next));
+  }
+
+  function addNote(playerId: string) {
+    if (!noteInput.trim()) return;
+    const current = notes[playerId] ?? [];
+    saveNotes({ ...notes, [playerId]: [...current, noteInput.trim()] });
+    setNoteInput('');
+  }
+
+  function deleteNote(playerId: string, index: number) {
+    const current = notes[playerId] ?? [];
+    saveNotes({ ...notes, [playerId]: current.filter((_, i) => i !== index) });
+  }
+
+  async function handleToggleDead() {
+    if (!selectedPlayer) return;
+    const target = selectedPlayer;
+    setSelectedPlayer(null);
+    await setPlayerDead({ userId: target._id as Id<'users'>, isDead: !target.isDead });
+  }
+
+  function handleOpenPoint() {
+    setPointTarget(selectedPlayer);
+    setSelectedPlayer(null);
+    setPointSeats(new Set());
+  }
+
+  async function handleSendPoint() {
+    if (!pointTarget || pointSeats.size === 0) return;
+    const target = pointTarget;
+    const text = pointText.trim();
+    setPointTarget(null);
+    setPointText('');
+    await sendPointMessage({
+      sessionId: sessionId as Id<'sessions'>,
+      toUserId: target._id as Id<'users'>,
+      seatNumbers: Array.from(pointSeats),
+      text,
+    });
+    setPointSeats(new Set());
+  }
+
+  async function handleSendPlayerPoint() {
+    const st = players?.find((p) => p.isStoryteller);
+    if (!st || playerPointSeats.size === 0) return;
+    const text = playerPointText.trim();
+    const replyTo = currentMessage;
+    setPlayerPointVisible(false);
+    setPlayerPointText('');
+    await sendPointMessage({
+      sessionId: sessionId as Id<'sessions'>,
+      toUserId: st._id as Id<'users'>,
+      fromUserId: userId as Id<'users'>,
+      seatNumbers: Array.from(playerPointSeats),
+      text,
+    });
+    setPlayerPointSeats(new Set());
+    if (replyTo) await acknowledgeMessage({ messageId: replyTo._id });
+  }
+
+  async function handleSendReply() {
+    if (!replyText.trim() || !currentMessage) return;
+    const msg = currentMessage;
+    const text = replyText.trim();
+    const recipientId = isStoryteller && msg.fromUserId
+      ? msg.fromUserId as Id<'users'>
+      : players?.find((p) => p.isStoryteller)?._id as Id<'users'> | undefined;
+    if (!recipientId) return;
+    setReplyText('');
+    setReplyTextVisible(false);
+    await sendMessage({
+      sessionId: sessionId as Id<'sessions'>,
+      toUserId: recipientId,
+      text,
+      fromUserId: userId as Id<'users'>,
+    });
+    await acknowledgeMessage({ messageId: msg._id });
+  }
+
+  async function handleSendToken(playerId: string, characterId: string) {
+    await sendTokenReveal({
+      sessionId: sessionId as Id<'sessions'>,
+      toUserId: playerId as Id<'users'>,
+      characterId,
+    });
+  }
+
+  async function handleShowToken() {
+    const character = selectedPlayer?.character;
+    if (!character) return;
+    const target = selectedPlayer!;
+    setSelectedPlayer(null);
+    await sendTokenReveal({
+      sessionId: sessionId as Id<'sessions'>,
+      toUserId: target._id as Id<'users'>,
+      characterId: character,
+    });
+  }
 
   async function handleKick() {
     if (!selectedPlayer) return;
@@ -432,6 +696,28 @@ export default function LobbyScreen() {
         )}
       </View>
 
+      {/* ── Acknowledgment receipts (storyteller) ─────────────────── */}
+      {isStoryteller && acknowledgedMessages.filter(m => !dismissedReceipts.has(m._id)).length > 0 && (
+        <View style={styles.receiptsRow}>
+          {acknowledgedMessages.filter(m => !dismissedReceipts.has(m._id)).map((msg) => (
+            <Pressable
+              key={msg._id}
+              style={[
+                styles.receiptChip,
+                { backgroundColor: colorScheme === 'dark' ? '#0d1f14' : '#f0faf4' },
+              ]}
+              onPress={() => setDismissedReceipts(prev => new Set([...prev, msg._id]))}
+            >
+              <Ionicons name="checkmark-circle" size={13} color="#10B981" />
+              <ThemedText style={[styles.receiptText, { color: colors.text }]} numberOfLines={1}>
+                {msg.playerName}
+              </ThemedText>
+              <Ionicons name="close" size={13} color={colors.icon} />
+            </Pressable>
+          ))}
+        </View>
+      )}
+
       {/* ── Circle — stays mounted; hidden via display:none when script tab active ── */}
       <View
         style={[styles.circleArea, activeTab !== 'circle' && styles.hidden]}
@@ -457,7 +743,9 @@ export default function LobbyScreen() {
                 onClaim={() => handleClaimSeat(i)}
                 canFill={isStoryteller && !player}
                 onFill={() => { setFillerSeat(i); setFillerName(''); }}
-                onPressPlayer={isStoryteller && player ? () => setSelectedPlayer(player) : undefined}
+                onPressPlayer={player ? (isStoryteller ? () => setSelectedPlayer(player) : () => setNotesTarget(player)) : undefined}
+                showCharacter={isStoryteller && isGameActive}
+                playerNotes={player ? (notes[player._id] ?? []) : undefined}
                 textColor={colors.text}
                 borderColor={colors.icon}
                 claimColor={colors.tint}
@@ -469,15 +757,25 @@ export default function LobbyScreen() {
       {/* ── Script tab content ─────────────────────────────────────── */}
       <View style={[styles.scriptArea, activeTab !== 'script' && styles.hidden]}>
         {session != null && (
-          <ScriptTab
-            key="st"
-            sessionId={sessionId as Id<'sessions'>}
-            currentScript={session.script ?? []}
-            currentScriptName={session.scriptName}
-            currentScriptAuthor={session.scriptAuthor}
-            colors={colors}
-            colorScheme={colorScheme}
-          />
+          isStoryteller && !isGameActive ? (
+            <ScriptTab
+              key="st"
+              sessionId={sessionId as Id<'sessions'>}
+              currentScript={session.script ?? []}
+              currentScriptName={session.scriptName}
+              currentScriptAuthor={session.scriptAuthor}
+              colors={colors}
+              colorScheme={colorScheme}
+            />
+          ) : (
+            <PlayerScriptTab
+              key="pst"
+              script={session.script ?? []}
+              scriptName={session.scriptName}
+              colors={colors}
+              colorScheme={colorScheme}
+            />
+          )
         )}
       </View>
 
@@ -496,9 +794,30 @@ export default function LobbyScreen() {
         )}
       </View>
 
-      {/* ── Footer — only shown on circle tab ──────────────────────── */}
-      {activeTab === 'circle' && (
-        <View style={[styles.footer, { paddingBottom: isStoryteller ? 8 : insets.bottom + 20 }]}>
+      {/* ── History tab content ────────────────────────────────────── */}
+      <View style={[styles.scriptArea, activeTab !== 'history' && styles.hidden]}>
+        <HistoryTab
+          messages={sessionMessages ?? []}
+          colors={colors}
+          colorScheme={colorScheme}
+        />
+      </View>
+
+      {/* ── Todo tab content ───────────────────────────────────────── */}
+      <View style={[styles.scriptArea, activeTab !== 'todo' && styles.hidden]}>
+        <TodoTab
+          isGameActive={isGameActive}
+          players={players ?? []}
+          sentMessages={sessionMessages ?? []}
+          onSendToken={handleSendToken}
+          colors={colors}
+          colorScheme={colorScheme}
+        />
+      </View>
+
+      {/* ── Footer — only shown on circle tab, hidden once game starts ── */}
+      {activeTab === 'circle' && !isGameActive && (
+        <View style={[styles.footer, { paddingBottom: isStoryteller ? 8 : 12 }]}>
           {isStoryteller ? (
             <>
               {unseated.length > 0 && (
@@ -534,6 +853,7 @@ export default function LobbyScreen() {
               <Pressable
                 style={[styles.startBtn, !canStart && styles.startBtnDisabled]}
                 disabled={!canStart}
+                onPress={handleStartGame}
               >
                 <ThemedText style={styles.startBtnText}>Start Game</ThemedText>
               </Pressable>
@@ -574,14 +894,67 @@ export default function LobbyScreen() {
               Script
             </ThemedText>
           </Pressable>
-          <Pressable style={styles.tabItem} onPress={() => setActiveTab('bag')}>
+          {!isGameActive && (
+            <Pressable style={styles.tabItem} onPress={() => setActiveTab('bag')}>
+              <Ionicons
+                name="dice-outline"
+                size={20}
+                color={activeTab === 'bag' ? colors.tint : colors.icon}
+              />
+              <ThemedText style={[styles.tabLabel, { color: activeTab === 'bag' ? colors.tint : colors.icon }]}>
+                Bag
+              </ThemedText>
+            </Pressable>
+          )}
+          <Pressable style={styles.tabItem} onPress={() => setActiveTab('history')}>
             <Ionicons
-              name="dice-outline"
+              name="chatbubbles-outline"
               size={20}
-              color={activeTab === 'bag' ? colors.tint : colors.icon}
+              color={activeTab === 'history' ? colors.tint : colors.icon}
             />
-            <ThemedText style={[styles.tabLabel, { color: activeTab === 'bag' ? colors.tint : colors.icon }]}>
-              Bag
+            <ThemedText style={[styles.tabLabel, { color: activeTab === 'history' ? colors.tint : colors.icon }]}>
+              Messages
+            </ThemedText>
+          </Pressable>
+          {isGameActive && (
+            <Pressable style={styles.tabItem} onPress={() => setActiveTab('todo')}>
+              <Ionicons
+                name="checkmark-circle-outline"
+                size={20}
+                color={activeTab === 'todo' ? colors.tint : colors.icon}
+              />
+              <ThemedText style={[styles.tabLabel, { color: activeTab === 'todo' ? colors.tint : colors.icon }]}>
+                Todo
+              </ThemedText>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      {/* ── Player tab bar ────────────────────────────────────────── */}
+      {!isStoryteller && (
+        <View style={[
+          styles.tabBar,
+          { paddingBottom: insets.bottom, borderTopColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' },
+        ]}>
+          <Pressable style={styles.tabItem} onPress={() => setActiveTab('circle')}>
+            <Ionicons
+              name="ellipse-outline"
+              size={20}
+              color={activeTab === 'circle' ? colors.tint : colors.icon}
+            />
+            <ThemedText style={[styles.tabLabel, { color: activeTab === 'circle' ? colors.tint : colors.icon }]}>
+              Circle
+            </ThemedText>
+          </Pressable>
+          <Pressable style={styles.tabItem} onPress={() => setActiveTab('script')}>
+            <Ionicons
+              name="book-outline"
+              size={20}
+              color={activeTab === 'script' ? colors.tint : colors.icon}
+            />
+            <ThemedText style={[styles.tabLabel, { color: activeTab === 'script' ? colors.tint : colors.icon }]}>
+              Script
             </ThemedText>
           </Pressable>
         </View>
@@ -602,6 +975,48 @@ export default function LobbyScreen() {
               <Ionicons name="chatbubble-outline" size={20} color={colors.tint} />
               <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>Message</ThemedText>
             </Pressable>
+            {isGameActive && selectedPlayer?.character && (
+              <>
+                <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+                <Pressable
+                  style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+                  onPress={handleShowToken}
+                >
+                  <Ionicons name="eye-outline" size={20} color={colors.primary} />
+                  <ThemedText style={[styles.actionRowText, { color: colors.primary }]}>Show Token</ThemedText>
+                </Pressable>
+              </>
+            )}
+            <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+            <Pressable
+              style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              onPress={handleOpenPoint}
+            >
+              <Ionicons name="hand-left-outline" size={20} color={colors.tint} />
+              <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>Point at Players</ThemedText>
+            </Pressable>
+            <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+            <Pressable
+              style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              onPress={() => { setNotesTarget(selectedPlayer); setSelectedPlayer(null); }}
+            >
+              <Ionicons name="document-text-outline" size={20} color={colors.tint} />
+              <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>Notes</ThemedText>
+            </Pressable>
+            {isGameActive && (
+              <>
+                <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+                <Pressable
+                  style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+                  onPress={handleToggleDead}
+                >
+                  <Ionicons name="skull" size={20} color={selectedPlayer?.isDead ? '#10B981' : '#F97316'} />
+                  <ThemedText style={[styles.actionRowText, { color: selectedPlayer?.isDead ? '#10B981' : '#F97316' }]}>
+                    {selectedPlayer?.isDead ? 'Mark Alive' : 'Mark Dead'}
+                  </ThemedText>
+                </Pressable>
+              </>
+            )}
             <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
             <Pressable
               style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
@@ -649,7 +1064,7 @@ export default function LobbyScreen() {
                 <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Cancel</ThemedText>
               </Pressable>
               <Pressable
-                style={[styles.modalBtn, { backgroundColor: colors.tint, borderColor: colors.tint }, !messageText.trim() && styles.startBtnDisabled]}
+                style={[styles.modalBtn, { backgroundColor: colors.primary, borderColor: colors.primary }, !messageText.trim() && styles.startBtnDisabled]}
                 onPress={handleSendMessage}
                 disabled={!messageText.trim()}
               >
@@ -660,22 +1075,215 @@ export default function LobbyScreen() {
         </View>
       </Modal>
 
-      {/* ── Incoming message modal (player) ────────────────────────── */}
+      {/* ── Incoming message modal ─────────────────────────────────── */}
       <Modal visible={currentMessage !== null} transparent animationType="slide">
         <View style={styles.modalOverlay}>
           <View style={[styles.modalBox, { backgroundColor: colors.background }]}>
             <ThemedText style={[styles.messageFrom, { color: colors.icon }]}>
-              Message from Storyteller
+              {currentMessage?.fromPlayerName
+                ? `From ${currentMessage.fromPlayerName}`
+                : currentMessage?.type === 'token'
+                ? 'From the Storyteller'
+                : currentMessage?.type === 'point'
+                ? 'The Storyteller is pointing…'
+                : 'Message from Storyteller'}
             </ThemedText>
-            <ThemedText style={[styles.messageBody, { color: colors.text }]}>
-              {currentMessage?.text}
+            {currentMessage?.type === 'token' && currentMessage.characterId ? (
+              <>
+                {TOKEN_IMAGES[currentMessage.characterId] && (
+                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                  <Image
+                    source={TOKEN_IMAGES[currentMessage.characterId] as any}
+                    style={styles.tokenRevealImg}
+                  />
+                )}
+                <ThemedText style={[styles.tokenRevealYouAre, { color: colors.icon }]}>
+                  You are the
+                </ThemedText>
+                <ThemedText style={[styles.tokenRevealName, { color: colors.text }]}>
+                  {CHARACTER_MAP.get(currentMessage.characterId)?.name ?? '???'}
+                </ThemedText>
+              </>
+            ) : currentMessage?.type === 'point' ? (
+              <>
+                {!!currentMessage.text && (
+                  <ThemedText style={[styles.messageBody, { color: colors.text, marginBottom: 4 }]}>
+                    {currentMessage.text}
+                  </ThemedText>
+                )}
+                <PointCircle
+                  players={circlePlayers}
+                  seatCount={seatCount}
+                  highlighted={new Set(currentMessage.seatNumbers ?? [])}
+                  colors={colors}
+                />
+              </>
+            ) : (
+              <ThemedText style={[styles.messageBody, { color: colors.text }]}>
+                {currentMessage?.text}
+              </ThemedText>
+            )}
+
+            {/* Reply text input (expands when visible) */}
+            {replyTextVisible && (
+              <>
+                <TextInput
+                  style={[styles.messageInput, { color: colors.text, borderColor: colors.icon, backgroundColor: colorScheme === 'dark' ? '#1f2224' : '#f5f5f5', marginTop: 12 }]}
+                  placeholder="Your reply…"
+                  placeholderTextColor={colors.icon}
+                  value={replyText}
+                  onChangeText={setReplyText}
+                  multiline
+                  autoFocus
+                  textAlignVertical="top"
+                />
+                <View style={styles.modalButtons}>
+                  <Pressable
+                    style={[styles.modalBtn, { borderColor: colors.icon }]}
+                    onPress={() => { setReplyTextVisible(false); setReplyText(''); }}
+                  >
+                    <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Cancel</ThemedText>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.modalBtn, { backgroundColor: colors.primary, borderColor: colors.primary }, !replyText.trim() && styles.startBtnDisabled]}
+                    onPress={handleSendReply}
+                    disabled={!replyText.trim()}
+                  >
+                    <ThemedText style={{ color: '#fff', fontWeight: '700' }}>Send</ThemedText>
+                  </Pressable>
+                </View>
+              </>
+            )}
+
+            {/* Primary action row */}
+            {!replyTextVisible && (
+              <View style={styles.incomingActions}>
+                <Pressable
+                  style={[styles.gotItBtn, { backgroundColor: colors.primary, flex: 1 }]}
+                  onPress={() => {
+                    setReplyText('');
+                    setReplyTextVisible(false);
+                    currentMessage && acknowledgeMessage({ messageId: currentMessage._id });
+                  }}
+                >
+                  <Text style={styles.gotItBtnText}>Got it</Text>
+                </Pressable>
+              </View>
+            )}
+
+            {/* Secondary reply actions (only when not replying) */}
+            {!replyTextVisible && (
+              <View style={styles.incomingSecondary}>
+                {!isStoryteller && isGameActive && isSeated && (
+                  <Pressable
+                    style={[styles.incomingSecBtn, { borderColor: colors.icon }]}
+                    onPress={() => { setPlayerPointSeats(new Set()); setPlayerPointVisible(true); }}
+                  >
+                    <Ionicons name="hand-left-outline" size={14} color={colors.text} />
+                    <ThemedText style={[styles.incomingSecBtnText, { color: colors.text }]}>Point</ThemedText>
+                  </Pressable>
+                )}
+                <Pressable
+                  style={[styles.incomingSecBtn, { borderColor: colors.icon }]}
+                  onPress={() => setReplyTextVisible(true)}
+                >
+                  <Ionicons name="chatbubble-outline" size={14} color={colors.text} />
+                  <ThemedText style={[styles.incomingSecBtnText, { color: colors.text }]}>Reply</ThemedText>
+                </Pressable>
+              </View>
+            )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Storyteller point-picker modal ─────────────────────────── */}
+      <Modal visible={pointTarget !== null} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { backgroundColor: colors.background }]}>
+            <ThemedText style={styles.modalTitle}>
+              Point for {pointTarget?.displayName}
             </ThemedText>
-            <Pressable
-              style={[styles.modalBtn, { backgroundColor: colors.tint, borderColor: colors.tint }]}
-              onPress={() => currentMessage && dismissMessage({ messageId: currentMessage._id })}
-            >
-              <ThemedText style={{ color: '#fff', fontWeight: '700' }}>Got it</ThemedText>
-            </Pressable>
+            <ThemedText style={[styles.pointHint, { color: colors.icon }]}>
+              Tap seats to highlight them
+            </ThemedText>
+            <TextInput
+              style={[styles.messageInput, { color: colors.text, borderColor: colors.icon, backgroundColor: colorScheme === 'dark' ? '#1f2224' : '#f5f5f5', marginBottom: 8 }]}
+              placeholder="Add a message (optional)"
+              placeholderTextColor={colors.icon}
+              value={pointText}
+              onChangeText={setPointText}
+            />
+            <PointCircle
+              players={circlePlayers}
+              seatCount={seatCount}
+              highlighted={pointSeats}
+              onToggle={(i) => setPointSeats((prev) => {
+                const next = new Set(prev);
+                if (next.has(i)) next.delete(i); else next.add(i);
+                return next;
+              })}
+              colors={colors}
+            />
+            <View style={styles.modalButtons}>
+              <Pressable
+                style={[styles.modalBtn, { borderColor: colors.icon }]}
+                onPress={() => setPointTarget(null)}
+              >
+                <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Cancel</ThemedText>
+              </Pressable>
+              <Pressable
+                style={[styles.modalBtn, { backgroundColor: colors.primary, borderColor: colors.primary }, pointSeats.size === 0 && styles.startBtnDisabled]}
+                onPress={handleSendPoint}
+                disabled={pointSeats.size === 0}
+              >
+                <ThemedText style={{ color: '#fff', fontWeight: '700' }}>Send</ThemedText>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Player point-picker modal ──────────────────────────────── */}
+      <Modal visible={playerPointVisible} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { backgroundColor: colors.background }]}>
+            <ThemedText style={styles.modalTitle}>Point at Players</ThemedText>
+            <ThemedText style={[styles.pointHint, { color: colors.icon }]}>
+              Tap seats to select, then send to the storyteller
+            </ThemedText>
+            <TextInput
+              style={[styles.messageInput, { color: colors.text, borderColor: colors.icon, backgroundColor: colorScheme === 'dark' ? '#1f2224' : '#f5f5f5', marginBottom: 8 }]}
+              placeholder="Add a message (optional)"
+              placeholderTextColor={colors.icon}
+              value={playerPointText}
+              onChangeText={setPlayerPointText}
+            />
+            <PointCircle
+              players={circlePlayers}
+              seatCount={seatCount}
+              highlighted={playerPointSeats}
+              onToggle={(i) => setPlayerPointSeats((prev) => {
+                const next = new Set(prev);
+                if (next.has(i)) next.delete(i); else next.add(i);
+                return next;
+              })}
+              colors={colors}
+            />
+            <View style={styles.modalButtons}>
+              <Pressable
+                style={[styles.modalBtn, { borderColor: colors.icon }]}
+                onPress={() => setPlayerPointVisible(false)}
+              >
+                <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Cancel</ThemedText>
+              </Pressable>
+              <Pressable
+                style={[styles.modalBtn, { backgroundColor: colors.primary, borderColor: colors.primary }, playerPointSeats.size === 0 && styles.startBtnDisabled]}
+                onPress={handleSendPlayerPoint}
+                disabled={playerPointSeats.size === 0}
+              >
+                <ThemedText style={{ color: '#fff', fontWeight: '700' }}>Send</ThemedText>
+              </Pressable>
+            </View>
           </View>
         </View>
       </Modal>
@@ -704,7 +1312,7 @@ export default function LobbyScreen() {
                 <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Cancel</ThemedText>
               </Pressable>
               <Pressable
-                style={[styles.modalBtn, { backgroundColor: colors.tint, borderColor: colors.tint }, !fillerName.trim() && styles.startBtnDisabled]}
+                style={[styles.modalBtn, { backgroundColor: colors.primary, borderColor: colors.primary }, !fillerName.trim() && styles.startBtnDisabled]}
                 onPress={handleAddFiller}
                 disabled={!fillerName.trim()}
               >
@@ -713,6 +1321,61 @@ export default function LobbyScreen() {
             </View>
           </View>
         </View>
+      </Modal>
+
+      {/* ── Notes modal ───────────────────────────────────────────── */}
+      <Modal visible={notesTarget !== null} transparent animationType="slide">
+        <Pressable style={styles.modalOverlay} onPress={() => setNotesTarget(null)}>
+          <Pressable style={[styles.modalBox, { backgroundColor: colors.background }]}>
+            <ThemedText style={styles.modalTitle}>
+              Notes — {notesTarget?.displayName}
+            </ThemedText>
+            <ScrollView style={styles.notesList} showsVerticalScrollIndicator={false}>
+              {(notes[notesTarget?._id ?? ''] ?? []).length === 0 ? (
+                <ThemedText style={[styles.notesEmpty, { color: colors.icon }]}>
+                  No notes yet. Add one below.
+                </ThemedText>
+              ) : (
+                (notes[notesTarget?._id ?? ''] ?? []).map((note, idx) => (
+                  <View key={idx} style={[styles.noteRow, { borderBottomColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]}>
+                    <ThemedText style={[styles.noteText, { color: colors.text }]}>{note}</ThemedText>
+                    <Pressable
+                      onPress={() => notesTarget && deleteNote(notesTarget._id, idx)}
+                      hitSlop={10}
+                      style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
+                    >
+                      <Ionicons name="close-circle" size={20} color={colors.icon} />
+                    </Pressable>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+            <TextInput
+              style={[styles.messageInput, { color: colors.text, borderColor: colors.icon, backgroundColor: colorScheme === 'dark' ? '#1f2224' : '#f5f5f5', marginTop: 12 }]}
+              placeholder="Add a note…"
+              placeholderTextColor={colors.icon}
+              value={noteInput}
+              onChangeText={setNoteInput}
+              returnKeyType="done"
+              onSubmitEditing={() => notesTarget && addNote(notesTarget._id)}
+            />
+            <View style={styles.modalButtons}>
+              <Pressable
+                style={[styles.modalBtn, { borderColor: colors.icon }]}
+                onPress={() => setNotesTarget(null)}
+              >
+                <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Done</ThemedText>
+              </Pressable>
+              <Pressable
+                style={[styles.modalBtn, { backgroundColor: colors.primary, borderColor: colors.primary }, !noteInput.trim() && styles.startBtnDisabled]}
+                onPress={() => notesTarget && addNote(notesTarget._id)}
+                disabled={!noteInput.trim()}
+              >
+                <ThemedText style={{ color: '#fff', fontWeight: '700' }}>Add</ThemedText>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
       </Modal>
 
       {/* ── Leave confirmation modal ───────────────────────────────── */}
@@ -833,6 +1496,22 @@ const styles = StyleSheet.create({
 
   // Filled seat
   filledWrap: { alignItems: 'center' },
+  tokenBubble: { width: BUBBLE, height: BUBBLE, borderRadius: BUBBLE_R },
+  bubbleWrap: {
+    width: BUBBLE,
+    height: BUBBLE,
+    position: 'relative',
+  },
+  deadOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.58)',
+    borderRadius: BUBBLE_R,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deadName: { opacity: 0.45 },
+  seatNote: { fontSize: 9, opacity: 0.7, textAlign: 'center', maxWidth: WRAP_W },
+  charTokenName: { fontSize: 9, fontWeight: '600', textAlign: 'center', maxWidth: WRAP_W, marginTop: 1, opacity: 0.85 },
   bubble: {
     width: BUBBLE,
     height: BUBBLE,
@@ -967,6 +1646,43 @@ const styles = StyleSheet.create({
   modalBtnDestructive: { backgroundColor: '#EF4444', borderColor: '#EF4444' },
   modalBtnDestructiveText: { color: '#fff', fontWeight: '700', fontSize: 15 },
 
+  // Got it button (incoming message modal)
+  gotItBtn: {
+    height: 48,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gotItBtnText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+
+  // Acknowledgment receipt chips (storyteller)
+  receiptsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+  },
+  receiptChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#10B981',
+  },
+  receiptText: {
+    fontSize: 12,
+    fontWeight: '600',
+    maxWidth: 100,
+  },
+
   // Player action sheet
   actionSheet: {
     borderTopLeftRadius: 20,
@@ -1031,5 +1747,81 @@ const styles = StyleSheet.create({
   tabLabel: {
     fontSize: 11,
     fontWeight: '600',
+  },
+
+  // Point circle
+  pointSeatWrap: { position: 'absolute', alignItems: 'center', width: POINT_WRAP },
+  pointBubble: {
+    width: POINT_BUBBLE,
+    height: POINT_BUBBLE,
+    borderRadius: POINT_BUBBLE_R,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pointBubbleHL: { borderWidth: 3, borderColor: '#F97316' },
+  pointInitial: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  pointName: { fontSize: 9, textAlign: 'center', marginTop: 2, maxWidth: POINT_WRAP },
+  pointHint: { fontSize: 12, textAlign: 'center' },
+  notesList: { maxHeight: 200, width: '100%' },
+  notesEmpty: { fontSize: 13, textAlign: 'center', paddingVertical: 12 },
+  noteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  noteText: { flex: 1, fontSize: 14, lineHeight: 20 },
+  incomingActions: {
+    flexDirection: 'row',
+    marginTop: 16,
+    gap: 8,
+  },
+  incomingSecondary: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 10,
+  },
+  incomingSecBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  incomingSecBtnText: { fontSize: 13, fontWeight: '600' },
+  pointPlayerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 11,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    alignSelf: 'center',
+  },
+  pointPlayerBtnText: { fontSize: 14, fontWeight: '700' },
+
+  // Token reveal modal
+  tokenRevealImg: {
+    width: 110,
+    height: 110,
+    borderRadius: 55,
+    alignSelf: 'center',
+    marginVertical: 14,
+  },
+  tokenRevealYouAre: {
+    fontSize: 13,
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  tokenRevealName: {
+    fontSize: 28,
+    fontWeight: '800',
+    textAlign: 'center',
+    marginBottom: 8,
   },
 });

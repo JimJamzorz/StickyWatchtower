@@ -20,7 +20,13 @@ export default defineSchema({
     sessionId: v.id("sessions"),
     toUserId: v.id("users"),
     text: v.string(),
-  }).index("by_recipient", ["toUserId"]),
+    acknowledged: v.optional(v.boolean()),
+    type: v.optional(v.union(v.literal("text"), v.literal("token"), v.literal("point"))),
+    characterId: v.optional(v.string()),
+    seatNumbers: v.optional(v.array(v.number())),
+    fromUserId: v.optional(v.id("users")),
+  }).index("by_recipient", ["toUserId"])
+    .index("by_session", ["sessionId"]),
 
   users: defineTable({
     displayName: v.string(),
@@ -28,6 +34,8 @@ export default defineSchema({
     isStoryteller: v.boolean(),
     seatIndex: v.optional(v.number()),
     deviceId: v.optional(v.string()),
+    character: v.optional(v.string()),
+    isDead: v.optional(v.boolean()),
   }).index("by_session", ["sessionId"])
     .index("by_device", ["deviceId"]),
 });

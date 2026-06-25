@@ -189,6 +189,8 @@ export const listPlayers = query({
       isStoryteller: v.boolean(),
       seatIndex: v.optional(v.number()),
       deviceId: v.optional(v.string()),
+      character: v.optional(v.string()),
+      isDead: v.optional(v.boolean()),
     }),
   ),
   handler: async (ctx, { sessionId }) => {
@@ -268,6 +270,41 @@ export const setScript = mutation({
   },
 });
 
+export const startGame = mutation({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const session = await ctx.db.get(sessionId);
+    if (!session) throw new Error("Session not found");
+    if (session.status !== "lobby") throw new Error("Game already started");
+
+    const bag = [...(session.bag ?? [])];
+    if (bag.length === 0) throw new Error("Bag is empty");
+
+    const allPlayers = await ctx.db
+      .query("users")
+      .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
+      .collect();
+
+    const seated = allPlayers
+      .filter((p) => !p.isStoryteller && p.seatIndex !== undefined)
+      .sort((a, b) => (a.seatIndex ?? 0) - (b.seatIndex ?? 0));
+
+    // Fisher-Yates shuffle
+    for (let i = bag.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [bag[i], bag[j]] = [bag[j], bag[i]];
+    }
+
+    for (let i = 0; i < seated.length && i < bag.length; i++) {
+      await ctx.db.patch(seated[i]._id, { character: bag[i] });
+    }
+
+    await ctx.db.patch(sessionId, { status: "active" });
+    return null;
+  },
+});
+
 export const kickPlayer = mutation({
   args: { userId: v.id("users") },
   returns: v.null(),
@@ -279,18 +316,73 @@ export const kickPlayer = mutation({
   },
 });
 
+export const setPlayerDead = mutation({
+  args: { userId: v.id("users"), isDead: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { userId, isDead }) => {
+    await ctx.db.patch(userId, { isDead });
+    return null;
+  },
+});
+
 export const sendMessage = mutation({
   args: {
     sessionId: v.id("sessions"),
     toUserId: v.id("users"),
     text: v.string(),
+    fromUserId: v.optional(v.id("users")),
   },
   returns: v.null(),
-  handler: async (ctx, { sessionId, toUserId, text }) => {
-    await ctx.db.insert("messages", { sessionId, toUserId, text });
+  handler: async (ctx, { sessionId, toUserId, text, fromUserId }) => {
+    await ctx.db.insert("messages", { sessionId, toUserId, text, fromUserId });
     return null;
   },
 });
+
+export const sendPointMessage = mutation({
+  args: {
+    sessionId: v.id("sessions"),
+    toUserId: v.id("users"),
+    seatNumbers: v.array(v.number()),
+    text: v.string(),
+    fromUserId: v.optional(v.id("users")),
+  },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, toUserId, seatNumbers, text, fromUserId }) => {
+    await ctx.db.insert("messages", {
+      sessionId,
+      toUserId,
+      text,
+      type: "point",
+      seatNumbers,
+      fromUserId,
+    });
+    return null;
+  },
+});
+
+export const sendTokenReveal = mutation({
+  args: {
+    sessionId: v.id("sessions"),
+    toUserId: v.id("users"),
+    characterId: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, toUserId, characterId }) => {
+    await ctx.db.insert("messages", {
+      sessionId,
+      toUserId,
+      text: "",
+      type: "token",
+      characterId,
+    });
+    return null;
+  },
+});
+
+const MESSAGE_TYPE = v.optional(
+  v.union(v.literal("text"), v.literal("token"), v.literal("point")),
+);
 
 export const getMyMessages = query({
   args: { userId: v.id("users") },
@@ -301,13 +393,35 @@ export const getMyMessages = query({
       sessionId: v.id("sessions"),
       toUserId: v.id("users"),
       text: v.string(),
+      acknowledged: v.optional(v.boolean()),
+      type: MESSAGE_TYPE,
+      characterId: v.optional(v.string()),
+      seatNumbers: v.optional(v.array(v.number())),
+      fromUserId: v.optional(v.id("users")),
+      fromPlayerName: v.optional(v.string()),
     }),
   ),
   handler: async (ctx, { userId }) => {
-    return ctx.db
+    const msgs = await ctx.db
       .query("messages")
       .withIndex("by_recipient", (q) => q.eq("toUserId", userId))
+      .filter((q) => q.neq(q.field("acknowledged"), true))
       .collect();
+    return Promise.all(
+      msgs.map(async (m) => {
+        const fromUser = m.fromUserId ? await ctx.db.get(m.fromUserId) : null;
+        return { ...m, fromPlayerName: fromUser?.displayName };
+      }),
+    );
+  },
+});
+
+export const acknowledgeMessage = mutation({
+  args: { messageId: v.id("messages") },
+  returns: v.null(),
+  handler: async (ctx, { messageId }) => {
+    await ctx.db.patch(messageId, { acknowledged: true });
+    return null;
   },
 });
 
@@ -317,6 +431,46 @@ export const dismissMessage = mutation({
   handler: async (ctx, { messageId }) => {
     await ctx.db.delete(messageId);
     return null;
+  },
+});
+
+export const getSessionMessages = query({
+  args: { sessionId: v.id("sessions") },
+  returns: v.array(
+    v.object({
+      _id: v.id("messages"),
+      _creationTime: v.number(),
+      sessionId: v.id("sessions"),
+      toUserId: v.id("users"),
+      text: v.string(),
+      acknowledged: v.optional(v.boolean()),
+      type: MESSAGE_TYPE,
+      characterId: v.optional(v.string()),
+      seatNumbers: v.optional(v.array(v.number())),
+      fromUserId: v.optional(v.id("users")),
+      playerName: v.string(),
+      fromPlayerName: v.optional(v.string()),
+    }),
+  ),
+  handler: async (ctx, { sessionId }) => {
+    const messages = await ctx.db
+      .query("messages")
+      .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
+      .order("desc")
+      .collect();
+    return Promise.all(
+      messages.map(async (m) => {
+        const [toUser, fromUser] = await Promise.all([
+          ctx.db.get(m.toUserId),
+          m.fromUserId ? ctx.db.get(m.fromUserId) : null,
+        ]);
+        return {
+          ...m,
+          playerName: toUser?.displayName ?? "Unknown",
+          fromPlayerName: fromUser?.displayName,
+        };
+      }),
+    );
   },
 });
 

@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { skipToken, useMutation, useQuery } from 'convex/react';
+import { useMutation, useQuery } from 'convex/react';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -51,7 +51,7 @@ export default function HomeScreen() {
 
   const activeSession = useQuery(
     api.sessions.findActiveSession,
-    deviceId ? { deviceId } : skipToken,
+    deviceId ? { deviceId } : 'skip',
   );
 
   const createSession = useMutation(api.sessions.createSession);
