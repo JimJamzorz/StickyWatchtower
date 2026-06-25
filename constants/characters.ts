@@ -1970,3 +1970,136 @@ export const CHARACTERS: Character[] = [
 export const CHARACTER_MAP = new Map<string, Character>(
   CHARACTERS.map((c) => [c.id, c])
 );
+
+// Default message the storyteller sends when waking a character for their night action.
+// Only defined for characters that ask the player to make a choice.
+// Info-only characters (Chef, Empath, etc.) have no default — the ST fills in the result.
+export const NIGHT_MESSAGES: Record<string, string> = {
+  // Poison / debuff / modify
+  poisoner:       'Who do you poison?',
+  witch:          'Who do you curse?',
+  cerenovus:      'Who do you drive mad, and with which character?',
+  pithag:         'Choose 2 players to swap characters.',
+  thief:          'Who do you steal a vote from?',
+  bureaucrat:     'Who do you make vote negatively?',
+  barista:        'Who do you affect tonight?',
+  courtier:       'Do you want to use it tonight? If so, which character do you make drunk?',
+  philosopher:    'Do you want to use it tonight? If so, which character ability do you take?',
+
+  // Protection
+  exorcist:       'Which player do you exorcise?',
+  monk:           'Who do you protect?',
+  innkeeper:      'Choose 2 players to protect (one will become drunk).',
+  sailor:         'Which player do you choose?',
+  devilsadvocate: 'Who survives execution tomorrow?',
+  snakecharmer:   'Which player do you choose?',
+
+  // Pre-kill
+  godfather:      'Who do you kill?',
+  assassin:       'Do you want to use it tonight? If so, who do you kill?',
+
+  // Demons
+  imp:            'Who do you kill?',
+  shabaloth:      'Who do you kill? (up to 2 players)',
+  po:             'How many do you kill? (0, 1, or 3)',
+  zombuul:        'Who do you kill?',
+  nodashii:       'Who do you kill?',
+  vortox:         'Who do you kill?',
+  fanggu:         'Who do you kill?',
+  vigormortis:    'Who do you kill?',
+  pukka:          'Who do you kill?',
+
+  // Choice-based kill/action
+  gambler:        'Which player and which character do you gamble on?',
+  professor:      'Do you want to use it tonight? If so, which dead townsfolk do you resurrect?',
+  bonecollector:  'Do you want to use it tonight? If so, which dead player gets their ability back?',
+  harlot:         'Which player do you spend the night with?',
+
+  // Info with a player choice
+  fortuneteller:  'Pick 2 players to check.',
+  butler:         'Who do you choose to follow tonight?',
+  chambermaid:    'Choose 2 players.',
+  dreamer:        'Point to a player.',
+  seamstress:     'Do you want to use it tonight? If so, choose 2 players.',
+  ravenkeeper:    'Which player do you learn the character of?',
+  juggler:        'Did any of your juggles match?',
+};
+
+// Night order weights for official script characters.
+// Bucket guide: 10=poison/debuff, 20=protection, 30=kill, 40=info.
+// Characters not listed here have unknown ordering — the UI will flag them.
+export const NIGHT_ORDER: Record<string, number> = {
+  // ── Phase 5: First-night traveller setup ────────────────────────
+  apprentice:    5,
+
+  // ── Phase 10: Poison / debuff / modify ──────────────────────────
+  poisoner:     10,
+  witch:        10,
+  cerenovus:    10,
+  pithag:       10,
+  thief:        10,  // traveller: reduces a vote
+  bureaucrat:   10,  // traveller: negates a vote
+  barista:      10,  // traveller: doubles ability or makes sober
+  courtier:     12,  // makes a character drunk
+  philosopher:  12,  // takes a character ability (must precede that char's wake)
+
+  // ── Phase 20: Protection ────────────────────────────────────────
+  exorcist:     18,  // stops demon before kill phase
+  monk:         20,
+  innkeeper:    20,
+  sailor:       20,  // protects or makes drunk
+  devilsadvocate: 20,
+
+  // ── Phase 22: Pre-kill (swap / simulate) ────────────────────────
+  snakecharmer: 22,  // swap with demon if chosen — must precede kill
+  lunatic:      25,  // ST simulates demon acting before real demon wakes
+  godfather:    28,  // might kill if an outsider died during the day
+
+  // ── Phase 30: Kill ──────────────────────────────────────────────
+  assassin:     30,
+  imp:          30,
+  shabaloth:    30,
+  po:           30,
+  zombuul:      30,
+  nodashii:     30,
+  vortox:       30,
+  fanggu:       30,
+  vigormortis:  30,
+  pukka:        30,
+  tinker:       30,  // might die randomly
+  moonchild:    30,  // kills a good player if triggered
+  gossip:       30,  // might kill if their statement was true
+  gambler:      30,  // might die if guess is wrong
+
+  // ── Phase 35: Post-kill reactions ───────────────────────────────
+  scarletwoman: 35,  // becomes demon if demon died
+  barber:       35,  // demon can swap chars after a barber death
+  sweetheart:   35,  // someone becomes drunk immediately on death
+  professor:    35,  // traveller: resurrects a dead townsfolk
+  bonecollector: 35, // traveller: gives ability back to a dead player
+  ravenkeeper:  38,  // conditional: wakes only if killed tonight
+  sage:         38,  // conditional: wakes only if demon killed them
+  harlot:       38,  // traveller: learns char or dies — after kills
+
+  // ── Phase 40: Info ──────────────────────────────────────────────
+  chef:         40,
+  washerwoman:  40,
+  librarian:    40,
+  investigator: 40,
+  empath:       40,
+  fortuneteller: 40,
+  butler:       40,
+  spy:          40,
+  grandmother:  40,
+  chambermaid:  40,
+  dreamer:      40,
+  seamstress:   40,
+  mathematician: 40,
+  flowergirl:   40,
+  towncrier:    40,
+  oracle:       40,
+  undertaker:   40,
+  juggler:      40,
+  clockmaker:   40,
+  eviltwin:     40,
+};

@@ -18,6 +18,12 @@ export default defineSchema({
     round: v.optional(v.number()),
     bluffs: v.optional(v.array(v.string())),
     fabled: v.optional(v.array(v.string())),
+    nominationsOpen: v.optional(v.boolean()),
+    playerReminders: v.optional(v.array(v.object({
+      targetUserId: v.string(),
+      text: v.string(),
+      characterId: v.string(),
+    }))),
   }).index("by_code", ["code"]),
 
   messages: defineTable({
@@ -42,6 +48,8 @@ export default defineSchema({
     character: v.optional(v.string()),
     isDead: v.optional(v.boolean()),
     isRevealed: v.optional(v.boolean()),
+    markedForDeath: v.optional(v.boolean()),
+    ghostVoteUsed: v.optional(v.boolean()),
   }).index("by_session", ["sessionId"])
     .index("by_device", ["deviceId"]),
 });

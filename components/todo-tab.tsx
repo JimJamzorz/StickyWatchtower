@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
-import { CHARACTER_MAP, CHARACTERS } from '@/constants/characters';
+import { CHARACTER_MAP, CHARACTERS, NIGHT_MESSAGES, NIGHT_ORDER } from '@/constants/characters';
 import { Colors } from '@/constants/theme';
 import TOKEN_IMAGES from '@/constants/token-images';
 
@@ -30,7 +30,7 @@ type Props = {
   onSendToken: (playerId: string, characterId: string) => void;
   onSendCharacters: (playerId: string, characterIds: string[]) => void;
   onSendPoint: (playerId: string, seatNumbers: number[], text: string) => void;
-  onMessage: (player: Player) => void;
+  onMessage: (player: Player, defaultMessage?: string) => void;
   onSwitchToDay?: () => void;
   round: number;
   colors: typeof Colors.light;
@@ -116,8 +116,8 @@ export function TodoTab({
     if (!reminder) return [];
     const player = seated.find((p) => p.character === c.id);
     if (!player) return [];
-    return [{ characterId: c.id, characterName: c.name, ability: c.ability, reminderText: reminder, player }];
-  });
+    return [{ characterId: c.id, characterName: c.name, ability: c.ability, reminderText: reminder, player, nightOrder: NIGHT_ORDER[c.id] }];
+  }).sort((a, b) => (a.nightOrder ?? Infinity) - (b.nightOrder ?? Infinity));
 
   const visibleReminders = reminderItems.filter((r) => !clearedReminderIds.has(r.characterId));
 
@@ -438,7 +438,7 @@ export function TodoTab({
               {round === 1 ? 'FIRST NIGHT REMINDERS' : 'NIGHT REMINDERS'}
             </ThemedText>
           </View>
-          {visibleReminders.map(({ characterId, characterName, ability, reminderText, player }) => {
+          {visibleReminders.map(({ characterId, characterName, ability, reminderText, player, nightOrder }) => {
             const token = TOKEN_IMAGES[characterId];
             return (
               <View key={characterId} style={[styles.row, styles.rowTop, { borderBottomColor: borderColor }]}>
@@ -460,9 +460,16 @@ export function TodoTab({
                       <ThemedText style={styles.deadBadge}>dead</ThemedText>
                     )}
                   </View>
-                  <ThemedText style={[styles.charName, { color: colors.icon }]} numberOfLines={1}>
-                    {characterName}
-                  </ThemedText>
+                  <View style={styles.charNameRow}>
+                    <ThemedText style={[styles.charName, { color: colors.icon }]} numberOfLines={1}>
+                      {characterName}
+                    </ThemedText>
+                    {nightOrder === undefined && (
+                      <View style={styles.unknownOrderBadge}>
+                        <ThemedText style={styles.unknownOrderText}>timing?</ThemedText>
+                      </View>
+                    )}
+                  </View>
                   <ThemedText style={[styles.abilityText, { color: colors.icon }]}>
                     {ability}
                   </ThemedText>
@@ -477,7 +484,7 @@ export function TodoTab({
                       styles.msgBtn,
                       { borderColor: colors.tint, opacity: pressed ? 0.6 : 1 },
                     ]}
-                    onPress={() => onMessage(player)}
+                    onPress={() => onMessage(player, NIGHT_MESSAGES[characterId])}
                   >
                     <ThemedText style={[styles.btnText, { color: colors.tint }]}>Msg</ThemedText>
                   </Pressable>
@@ -644,5 +651,24 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
+  },
+  charNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  unknownOrderBadge: {
+    backgroundColor: '#F59E0B22',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+    borderRadius: 4,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  unknownOrderText: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: '#F59E0B',
+    letterSpacing: 0.5,
   },
 });

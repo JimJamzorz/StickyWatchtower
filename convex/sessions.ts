@@ -174,6 +174,12 @@ export const getSessionById = query({
       round: v.optional(v.number()),
       bluffs: v.optional(v.array(v.string())),
       fabled: v.optional(v.array(v.string())),
+      nominationsOpen: v.optional(v.boolean()),
+      playerReminders: v.optional(v.array(v.object({
+        targetUserId: v.string(),
+        text: v.string(),
+        characterId: v.string(),
+      }))),
     }),
     v.null(),
   ),
@@ -238,6 +244,8 @@ export const listPlayers = query({
       character: v.optional(v.string()),
       isDead: v.optional(v.boolean()),
       isRevealed: v.optional(v.boolean()),
+      markedForDeath: v.optional(v.boolean()),
+      ghostVoteUsed: v.optional(v.boolean()),
     }),
   ),
   handler: async (ctx, { sessionId }) => {
@@ -412,6 +420,24 @@ export const setPlayerDead = mutation({
   returns: v.null(),
   handler: async (ctx, { userId, isDead }) => {
     await ctx.db.patch(userId, { isDead });
+    return null;
+  },
+});
+
+export const setMarkedForDeath = mutation({
+  args: { userId: v.id("users"), markedForDeath: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { userId, markedForDeath }) => {
+    await ctx.db.patch(userId, { markedForDeath });
+    return null;
+  },
+});
+
+export const setGhostVoteUsed = mutation({
+  args: { userId: v.id("users"), ghostVoteUsed: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { userId, ghostVoteUsed }) => {
+    await ctx.db.patch(userId, { ghostVoteUsed });
     return null;
   },
 });
@@ -631,5 +657,93 @@ export const getSession = query({
       .query("sessions")
       .withIndex("by_code", (q) => q.eq("code", code))
       .first();
+  },
+});
+
+export const resetGame = mutation({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const session = await ctx.db.get(sessionId);
+    if (!session) throw new Error("Session not found");
+
+    // Reset session state but keep script, bag, bluffs, fabled, seatCount
+    await ctx.db.patch(sessionId, {
+      status: "lobby",
+      phase: undefined,
+      round: undefined,
+      nominationsOpen: undefined,
+      playerReminders: undefined,
+    });
+
+    // Clear character assignments, dead/revealed flags from all players
+    const players = await ctx.db
+      .query("users")
+      .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
+      .collect();
+    for (const player of players) {
+      await ctx.db.patch(player._id, {
+        character: undefined,
+        isDead: undefined,
+        isRevealed: undefined,
+        markedForDeath: undefined,
+        ghostVoteUsed: undefined,
+      });
+    }
+
+    return null;
+  },
+});
+
+export const setNominationsOpen = mutation({
+  args: { sessionId: v.id("sessions"), open: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, open }) => {
+    await ctx.db.patch(sessionId, { nominationsOpen: open });
+    return null;
+  },
+});
+
+export const addPlayerReminder = mutation({
+  args: {
+    sessionId: v.id("sessions"),
+    targetUserId: v.string(),
+    text: v.string(),
+    characterId: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, targetUserId, text, characterId }) => {
+    const session = await ctx.db.get(sessionId);
+    if (!session) throw new Error("Session not found");
+    const existing = session.playerReminders ?? [];
+    await ctx.db.patch(sessionId, {
+      playerReminders: [...existing, { targetUserId, text, characterId }],
+    });
+    return null;
+  },
+});
+
+export const removePlayerReminder = mutation({
+  args: {
+    sessionId: v.id("sessions"),
+    targetUserId: v.string(),
+    text: v.string(),
+    characterId: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, targetUserId, text, characterId }) => {
+    const session = await ctx.db.get(sessionId);
+    if (!session) throw new Error("Session not found");
+    const existing = session.playerReminders ?? [];
+    let removed = false;
+    const next = existing.filter((r) => {
+      if (!removed && r.targetUserId === targetUserId && r.text === text && r.characterId === characterId) {
+        removed = true;
+        return false;
+      }
+      return true;
+    });
+    await ctx.db.patch(sessionId, { playerReminders: next });
+    return null;
   },
 });
