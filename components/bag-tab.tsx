@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Image, Pressable, SectionList, StyleSheet, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useMutation } from 'convex/react';
 
 import { api } from '@/convex/_generated/api';
@@ -76,6 +77,16 @@ export function BagTab({
   const [selected, setSelected] = useState<Set<string>>(() => new Set(currentBag));
   const [outsiderAdj, setOutsiderAdj] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [collapsed, setCollapsed] = useState<Set<BagTeam>>(() => new Set());
+
+  function toggleSection(team: BagTeam) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(team)) next.delete(team);
+      else next.add(team);
+      return next;
+    });
+  }
 
   const setBag = useMutation(api.sessions.setBag);
 
@@ -159,7 +170,7 @@ export function BagTab({
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <SectionList
-        sections={sections}
+        sections={sections.map((s) => ({ ...s, data: collapsed.has(s.title) ? [] : s.data }))}
         keyExtractor={(item) => item.id}
         stickySectionHeadersEnabled
         ListHeaderComponent={
@@ -204,15 +215,26 @@ export function BagTab({
           const count = countFor(section.title);
           const accent = TEAM_COLOR[section.title];
           const done = count === section.required;
+          const isCollapsed = collapsed.has(section.title);
           return (
-            <View style={[styles.sectionHeader, { backgroundColor: sectionBg, borderLeftColor: accent }]}>
+            <Pressable
+              style={[styles.sectionHeader, { backgroundColor: sectionBg, borderLeftColor: accent }]}
+              onPress={() => toggleSection(section.title)}
+            >
               <ThemedText style={[styles.sectionTitle, { color: accent }]}>
                 {TEAM_LABEL[section.title].toUpperCase()}
               </ThemedText>
-              <ThemedText style={[styles.sectionCount, { color: done ? accent : colors.icon }]}>
-                {count} / {section.required}{done ? ' ✓' : ''}
-              </ThemedText>
-            </View>
+              <View style={styles.sectionRight}>
+                <ThemedText style={[styles.sectionCount, { color: done ? accent : colors.icon }]}>
+                  {count} / {section.required}{done ? ' ✓' : ''}
+                </ThemedText>
+                <Ionicons
+                  name={isCollapsed ? 'chevron-forward' : 'chevron-down'}
+                  size={14}
+                  color={colors.icon}
+                />
+              </View>
+            </Pressable>
           );
         }}
         renderItem={({ item }) => {
@@ -337,6 +359,7 @@ const styles = StyleSheet.create({
     borderLeftWidth: 3,
   },
   sectionTitle: { fontSize: 11, fontWeight: '700', letterSpacing: 1 },
+  sectionRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   sectionCount: { fontSize: 11, fontWeight: '600' },
 
   charRow: {

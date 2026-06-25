@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useMutation } from 'convex/react';
 
 import { api } from '@/convex/_generated/api';
@@ -87,6 +88,16 @@ export function ScriptTab({
   const [importVisible, setImportVisible] = useState(false);
   const [importText, setImportText] = useState('');
   const [saving, setSaving] = useState(false);
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+
+  function toggleSection(team: string) {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(team)) next.delete(team);
+      else next.add(team);
+      return next;
+    });
+  }
 
   const setScript = useMutation(api.sessions.setScript);
 
@@ -100,7 +111,7 @@ export function ScriptTab({
   }
 
   function selectEdition(editionKey: string) {
-    const ids = CHARACTERS.filter((c) => c.edition === editionKey).map((c) => c.id);
+    const ids = CHARACTERS.filter((c) => c.edition === editionKey && c.team !== 'traveller').map((c) => c.id);
     setSelected(new Set(ids));
     const edition = EDITIONS.find((e) => e.key === editionKey);
     if (edition) setScriptName(edition.label);
@@ -156,7 +167,7 @@ export function ScriptTab({
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <SectionList
-        sections={SECTIONS}
+        sections={SECTIONS.map((s) => ({ ...s, data: collapsed.has(s.title) ? [] : s.data }))}
         keyExtractor={(item) => item.id}
         stickySectionHeadersEnabled
         ListHeaderComponent={
@@ -210,17 +221,29 @@ export function ScriptTab({
           </View>
         }
         renderSectionHeader={({ section }) => {
-          const count = section.data.filter((c) => selected.has(c.id)).length;
+          const fullData = SECTIONS.find((s) => s.title === section.title)?.data ?? [];
+          const count = fullData.filter((c) => selected.has(c.id)).length;
           const accent = TEAM_COLOR[section.title] ?? colors.tint;
+          const isCollapsed = collapsed.has(section.title);
           return (
-            <View style={[styles.sectionHeader, { backgroundColor: sectionBg, borderLeftColor: accent }]}>
+            <Pressable
+              style={[styles.sectionHeader, { backgroundColor: sectionBg, borderLeftColor: accent }]}
+              onPress={() => toggleSection(section.title)}
+            >
               <ThemedText style={[styles.sectionTitle, { color: accent }]}>
                 {TEAM_LABEL[section.title].toUpperCase()}
               </ThemedText>
-              <ThemedText style={[styles.sectionCount, { color: colors.icon }]}>
-                {count} / {section.data.length}
-              </ThemedText>
-            </View>
+              <View style={styles.sectionRight}>
+                <ThemedText style={[styles.sectionCount, { color: colors.icon }]}>
+                  {count} / {fullData.length}
+                </ThemedText>
+                <Ionicons
+                  name={isCollapsed ? 'chevron-forward' : 'chevron-down'}
+                  size={14}
+                  color={colors.icon}
+                />
+              </View>
+            </Pressable>
           );
         }}
         renderItem={({ item }) => {
@@ -361,6 +384,7 @@ const styles = StyleSheet.create({
     borderLeftWidth: 3,
   },
   sectionTitle: { fontSize: 11, fontWeight: '700', letterSpacing: 1 },
+  sectionRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   sectionCount: { fontSize: 11, fontWeight: '500' },
 
   // Character row

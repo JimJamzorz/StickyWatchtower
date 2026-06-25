@@ -170,11 +170,37 @@ export const getSessionById = query({
       scriptName: v.optional(v.string()),
       scriptAuthor: v.optional(v.string()),
       bag: v.optional(v.array(v.string())),
+      phase: v.optional(v.union(v.literal("night"), v.literal("day"))),
+      round: v.optional(v.number()),
     }),
     v.null(),
   ),
   handler: async (ctx, { sessionId }) => {
     return ctx.db.get(sessionId);
+  },
+});
+
+export const switchToDay = mutation({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const session = await ctx.db.get(sessionId);
+    if (!session || session.status !== "active") throw new Error("Session not active");
+    if (session.phase !== "night") throw new Error("Not currently night");
+    await ctx.db.patch(sessionId, { phase: "day" });
+    return null;
+  },
+});
+
+export const advanceToNight = mutation({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const session = await ctx.db.get(sessionId);
+    if (!session || session.status !== "active") throw new Error("Session not active");
+    if (session.phase !== "day") throw new Error("Not currently day");
+    await ctx.db.patch(sessionId, { phase: "night", round: (session.round ?? 1) + 1 });
+    return null;
   },
 });
 
@@ -191,6 +217,7 @@ export const listPlayers = query({
       deviceId: v.optional(v.string()),
       character: v.optional(v.string()),
       isDead: v.optional(v.boolean()),
+      isRevealed: v.optional(v.boolean()),
     }),
   ),
   handler: async (ctx, { sessionId }) => {
@@ -198,6 +225,32 @@ export const listPlayers = query({
       .query("users")
       .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
       .collect();
+  },
+});
+
+export const revealPlayer = mutation({
+  args: { userId: v.id("users") },
+  returns: v.null(),
+  handler: async (ctx, { userId }) => {
+    await ctx.db.patch(userId, { isRevealed: true });
+    return null;
+  },
+});
+
+export const revealAll = mutation({
+  args: { sessionId: v.id("sessions") },
+  returns: v.null(),
+  handler: async (ctx, { sessionId }) => {
+    const players = await ctx.db
+      .query("users")
+      .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
+      .collect();
+    for (const player of players) {
+      if (!player.isStoryteller && player.character) {
+        await ctx.db.patch(player._id, { isRevealed: true });
+      }
+    }
+    return null;
   },
 });
 
@@ -300,7 +353,7 @@ export const startGame = mutation({
       await ctx.db.patch(seated[i]._id, { character: bag[i] });
     }
 
-    await ctx.db.patch(sessionId, { status: "active" });
+    await ctx.db.patch(sessionId, { status: "active", phase: "night", round: 1 });
     return null;
   },
 });
@@ -331,10 +384,11 @@ export const sendMessage = mutation({
     toUserId: v.id("users"),
     text: v.string(),
     fromUserId: v.optional(v.id("users")),
+    characterIds: v.optional(v.array(v.string())),
   },
   returns: v.null(),
-  handler: async (ctx, { sessionId, toUserId, text, fromUserId }) => {
-    await ctx.db.insert("messages", { sessionId, toUserId, text, fromUserId });
+  handler: async (ctx, { sessionId, toUserId, text, fromUserId, characterIds }) => {
+    await ctx.db.insert("messages", { sessionId, toUserId, text, fromUserId, characterIds });
     return null;
   },
 });
@@ -346,9 +400,10 @@ export const sendPointMessage = mutation({
     seatNumbers: v.array(v.number()),
     text: v.string(),
     fromUserId: v.optional(v.id("users")),
+    characterIds: v.optional(v.array(v.string())),
   },
   returns: v.null(),
-  handler: async (ctx, { sessionId, toUserId, seatNumbers, text, fromUserId }) => {
+  handler: async (ctx, { sessionId, toUserId, seatNumbers, text, fromUserId, characterIds }) => {
     await ctx.db.insert("messages", {
       sessionId,
       toUserId,
@@ -356,6 +411,7 @@ export const sendPointMessage = mutation({
       type: "point",
       seatNumbers,
       fromUserId,
+      characterIds,
     });
     return null;
   },
@@ -396,6 +452,7 @@ export const getMyMessages = query({
       acknowledged: v.optional(v.boolean()),
       type: MESSAGE_TYPE,
       characterId: v.optional(v.string()),
+      characterIds: v.optional(v.array(v.string())),
       seatNumbers: v.optional(v.array(v.number())),
       fromUserId: v.optional(v.id("users")),
       fromPlayerName: v.optional(v.string()),
@@ -446,6 +503,7 @@ export const getSessionMessages = query({
       acknowledged: v.optional(v.boolean()),
       type: MESSAGE_TYPE,
       characterId: v.optional(v.string()),
+      characterIds: v.optional(v.array(v.string())),
       seatNumbers: v.optional(v.array(v.number())),
       fromUserId: v.optional(v.id("users")),
       playerName: v.string(),

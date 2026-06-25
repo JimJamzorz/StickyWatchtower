@@ -14,6 +14,8 @@ export default defineSchema({
     scriptName: v.optional(v.string()),
     scriptAuthor: v.optional(v.string()),
     bag: v.optional(v.array(v.string())),
+    phase: v.optional(v.union(v.literal("night"), v.literal("day"))),
+    round: v.optional(v.number()),
   }).index("by_code", ["code"]),
 
   messages: defineTable({
@@ -23,6 +25,7 @@ export default defineSchema({
     acknowledged: v.optional(v.boolean()),
     type: v.optional(v.union(v.literal("text"), v.literal("token"), v.literal("point"))),
     characterId: v.optional(v.string()),
+    characterIds: v.optional(v.array(v.string())),
     seatNumbers: v.optional(v.array(v.number())),
     fromUserId: v.optional(v.id("users")),
   }).index("by_recipient", ["toUserId"])
@@ -36,6 +39,7 @@ export default defineSchema({
     deviceId: v.optional(v.string()),
     character: v.optional(v.string()),
     isDead: v.optional(v.boolean()),
+    isRevealed: v.optional(v.boolean()),
   }).index("by_session", ["sessionId"])
     .index("by_device", ["deviceId"]),
 });

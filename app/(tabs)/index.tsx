@@ -40,7 +40,7 @@ export default function HomeScreen() {
         const KEY = 'swt_device_id';
         let id = localStorage.getItem(KEY);
         if (!id) {
-          id = crypto.randomUUID();
+          id = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
           localStorage.setItem(KEY, id);
         }
         setDeviceId(id);
