@@ -30,7 +30,7 @@ import { PlayerScriptTab } from '@/components/player-script-tab';
 import { ScriptTab } from '@/components/script-tab';
 import { ThemedText } from '@/components/themed-text';
 import { TodoTab } from '@/components/todo-tab';
-import { CHARACTER_MAP } from '@/constants/characters';
+import { CHARACTER_MAP, CHARACTERS } from '@/constants/characters';
 import { Colors } from '@/constants/theme';
 import TOKEN_IMAGES from '@/constants/token-images';
 import { api } from '@/convex/_generated/api';
@@ -281,12 +281,14 @@ function PointCircle({
   highlighted,
   onToggle,
   colors,
+  showCharacters = false,
 }: {
   players: PlayerRecord[];
   seatCount: number;
   highlighted: Set<number>;
   onToggle?: (i: number) => void;
   colors: typeof Colors.light;
+  showCharacters?: boolean;
 }) {
   const size = POINT_CIRCLE_SIZE;
   const cx = size / 2;
@@ -315,11 +317,14 @@ function PointCircle({
                 isHL && styles.pointBubbleHL,
               ]}
             >
-              {player && (
+              {showCharacters && player?.character && TOKEN_IMAGES[player.character] ? (
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                <Image source={TOKEN_IMAGES[player.character] as any} style={{ width: POINT_BUBBLE, height: POINT_BUBBLE, borderRadius: POINT_BUBBLE_R }} />
+              ) : player ? (
                 <ThemedText style={styles.pointInitial}>
                   {player.displayName[0].toUpperCase()}
                 </ThemedText>
-              )}
+              ) : null}
             </View>
             <ThemedText
               numberOfLines={1}
@@ -365,6 +370,12 @@ export default function LobbyScreen() {
   const [messageCharacterIds, setMessageCharacterIds] = useState<string[]>([]);
   const [charPickerVisible, setCharPickerVisible] = useState(false);
   const [charPickerTemp, setCharPickerTemp] = useState<Set<string>>(new Set());
+  const [bluffPickerVisible, setBluffPickerVisible] = useState(false);
+  const [bluffPickerTemp, setBluffPickerTemp] = useState<Set<string>>(new Set());
+  const [fabledPickerVisible, setFabledPickerVisible] = useState(false);
+  const [fabledPickerFilter, setFabledPickerFilter] = useState<'fabled' | 'loric'>('fabled');
+  const [fabledPickerTemp, setFabledPickerTemp] = useState<Set<string>>(new Set());
+  const [preAssignPickerVisible, setPreAssignPickerVisible] = useState(false);
   const [playerPointVisible, setPlayerPointVisible] = useState(false);
   const [playerPointSeats, setPlayerPointSeats] = useState<Set<number>>(new Set());
   const [playerPointText, setPlayerPointText] = useState('');
@@ -399,6 +410,9 @@ export default function LobbyScreen() {
   const revealAll = useMutation(api.sessions.revealAll);
   const sendMessage = useMutation(api.sessions.sendMessage);
   const acknowledgeMessage = useMutation(api.sessions.acknowledgeMessage);
+  const setBluffs = useMutation(api.sessions.setBluffs);
+  const setFabled = useMutation(api.sessions.setFabled);
+  const setPlayerCharacter = useMutation(api.sessions.setPlayerCharacter);
 
 
   const myMessages = useQuery(api.sessions.getMyMessages, {
@@ -444,6 +458,15 @@ export default function LobbyScreen() {
     -1,
   );
   const minSeats = Math.max(5, maxOccupied + 1);
+
+  // Bluff / fabled derived data
+  const bluffPool = (session?.script ?? []).filter(id => {
+    const char = CHARACTER_MAP.get(id);
+    return char && (char.team === 'townsfolk' || char.team === 'outsider') && !(session?.bag ?? []).includes(id);
+  });
+  const fabledPool = CHARACTERS.filter(c => c.team === 'fabled' || c.team === 'loric');
+  const activeBluffs = session?.bluffs ?? [];
+  const activeFabled = session?.fabled ?? [];
 
   // Circle geometry — derived from the measured container size
   const cx = area.w / 2;
@@ -651,6 +674,7 @@ export default function LobbyScreen() {
         toUserId,
         text,
         characterIds: charIds,
+        fromUserId: isStoryteller ? undefined : userId as Id<'users'>,
       });
     }
 
@@ -767,9 +791,21 @@ export default function LobbyScreen() {
         ) : (
           <>
             {storyteller && (
-              <ThemedText style={[styles.storytellerLine, { color: colors.icon }]}>
-                Storyteller · {storyteller.displayName}
-              </ThemedText>
+              <Pressable
+                onPress={() => {
+                  setMessagingPlayer(storyteller as PlayerRecord);
+                  setMessageText('');
+                  setMessageIncludePoint(false);
+                  setMessagePointSeats(new Set());
+                  setMessageCharacterIds([]);
+                }}
+                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+                hitSlop={8}
+              >
+                <ThemedText style={[styles.storytellerLine, { color: colors.tint }]}>
+                  Storyteller · {storyteller.displayName}
+                </ThemedText>
+              </Pressable>
             )}
             {isGameActive && session?.phase && (
               <View style={[
@@ -811,7 +847,7 @@ export default function LobbyScreen() {
                 canFill={isStoryteller && !player}
                 onFill={() => { setFillerSeat(i); setFillerName(''); }}
                 onPressPlayer={player ? (isStoryteller ? () => setSelectedPlayer(player) : () => (player.isRevealed ? setCharacterInfoTarget(player) : setNotesTarget(player))) : undefined}
-                showCharacter={(isStoryteller && isGameActive) || !!(isGameActive && player?.isRevealed)}
+                showCharacter={(isStoryteller) || !!(isGameActive && player?.isRevealed)}
                 playerNotes={player ? (notes[player._id] ?? []) : undefined}
                 textColor={colors.text}
                 borderColor={colors.icon}
@@ -819,6 +855,64 @@ export default function LobbyScreen() {
               />
             );
           })}
+
+        {/* ── Bottom-left panel: bluffs (ST only) + fabled/loric ── */}
+        {isGameActive && activeTab === 'circle' && (
+          <View style={styles.bottomLeftPanel}>
+            {isStoryteller && (
+              <Pressable
+                onPress={() => { setBluffPickerTemp(new Set(activeBluffs)); setBluffPickerVisible(true); }}
+                style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+              >
+                <ThemedText style={[styles.panelLabel, { color: colors.icon }]}>
+                  Bluffs {activeBluffs.length > 0 ? `(${activeBluffs.length})` : '·tap to set'}
+                </ThemedText>
+                {activeBluffs.length > 0 && (
+                  <View style={styles.panelTokenRow}>
+                    {activeBluffs.map((id) => (
+                      <Pressable
+                        key={id}
+                        onPress={() => setCharacterInfoTarget({ _id: id, displayName: '', isStoryteller: false, character: id })}
+                      >
+                        {TOKEN_IMAGES[id] ? (
+                          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                          <Image source={TOKEN_IMAGES[id] as any} style={styles.panelToken} />
+                        ) : (
+                          <View style={[styles.panelToken, { backgroundColor: '#0a7ea4' + '44', borderRadius: 18 }]} />
+                        )}
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </Pressable>
+            )}
+            {activeFabled.length > 0 && (
+              <View>
+                <ThemedText style={[styles.panelLabel, { color: colors.icon }]}>Fabled</ThemedText>
+                <View style={styles.panelTokenRow}>
+                  {activeFabled.map((id) => {
+                    const char = CHARACTER_MAP.get(id);
+                    const teamColor = TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
+                    return (
+                      <Pressable
+                        key={id}
+                        onPress={() => setCharacterInfoTarget({ _id: id, displayName: '', isStoryteller: false, character: id })}
+                        style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+                      >
+                        {TOKEN_IMAGES[id] ? (
+                          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                          <Image source={TOKEN_IMAGES[id] as any} style={styles.panelToken} />
+                        ) : (
+                          <View style={[styles.panelToken, { backgroundColor: teamColor + '44', borderRadius: 18 }]} />
+                        )}
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+          </View>
+        )}
       </View>
 
       {/* ── Script tab content ─────────────────────────────────────── */}
@@ -855,6 +949,7 @@ export default function LobbyScreen() {
             seatCount={session.seatCount ?? 8}
             script={session.script ?? []}
             currentBag={session.bag ?? []}
+            currentBluffs={session.bluffs ?? []}
             colors={colors}
             colorScheme={colorScheme}
           />
@@ -877,7 +972,24 @@ export default function LobbyScreen() {
           isGameActive={isGameActive}
           players={players ?? []}
           sentMessages={sessionMessages ?? []}
+          bluffs={session?.bluffs ?? []}
           onSendToken={handleSendToken}
+          onSendCharacters={async (playerId, characterIds) => {
+            await sendMessage({
+              sessionId: sessionId as Id<'sessions'>,
+              toUserId: playerId as Id<'users'>,
+              text: '',
+              characterIds,
+            });
+          }}
+          onSendPoint={async (playerId, seatNumbers, text) => {
+            await sendPointMessage({
+              sessionId: sessionId as Id<'sessions'>,
+              toUserId: playerId as Id<'users'>,
+              seatNumbers,
+              text,
+            });
+          }}
           onMessage={(player) => { setMessagingPlayer(player as PlayerRecord); setMessageText(''); }}
           onSwitchToDay={isGameActive && session?.phase === 'night' ? handleSwitchToDay : undefined}
           round={session?.round ?? 1}
@@ -1058,6 +1170,20 @@ export default function LobbyScreen() {
               <Ionicons name="chatbubble-outline" size={20} color={colors.tint} />
               <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>Message</ThemedText>
             </Pressable>
+            {!isGameActive && (
+              <>
+                <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+                <Pressable
+                  style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+                  onPress={() => { setPreAssignPickerVisible(true); }}
+                >
+                  <Ionicons name="color-wand-outline" size={20} color={colors.tint} />
+                  <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>
+                    {selectedPlayer?.character ? 'Change Character' : 'Assign Character'}
+                  </ThemedText>
+                </Pressable>
+              </>
+            )}
             {isGameActive && selectedPlayer?.character && (
               <>
                 <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
@@ -1090,14 +1216,6 @@ export default function LobbyScreen() {
                 )}
               </>
             )}
-            <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
-            <Pressable
-              style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
-              onPress={handleOpenPoint}
-            >
-              <Ionicons name="hand-left-outline" size={20} color={colors.tint} />
-              <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>Point at Players</ThemedText>
-            </Pressable>
             <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
             <Pressable
               style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
@@ -1156,7 +1274,7 @@ export default function LobbyScreen() {
                   styles.messageInput,
                   { color: colors.text, borderColor: colors.icon, backgroundColor: colorScheme === 'dark' ? '#1f2224' : '#f5f5f5' },
                 ]}
-                placeholder="Type a message… (optional)"
+                placeholder="Type a message…"
                 placeholderTextColor={colors.icon}
                 value={messageText}
                 onChangeText={setMessageText}
@@ -1166,7 +1284,7 @@ export default function LobbyScreen() {
               />
 
               {/* Option toggles */}
-              {isGameActive && (
+              {isGameActive && isStoryteller && (
                 <View style={styles.msgOptionsRow}>
                   <Pressable
                     style={[styles.msgOptionBtn, { borderColor: colors.icon }, messageIncludePoint && { backgroundColor: colors.tint, borderColor: colors.tint }]}
@@ -1224,6 +1342,7 @@ export default function LobbyScreen() {
                       return next;
                     })}
                     colors={colors}
+                    showCharacters
                   />
                 </>
               )}
@@ -1320,6 +1439,207 @@ export default function LobbyScreen() {
         </View>
       </Modal>
 
+      {/* ── Bluff picker modal ────────────────────────────────────── */}
+      <Modal visible={bluffPickerVisible} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { backgroundColor: colors.background, maxHeight: '80%' }]}>
+            <ThemedText style={styles.modalTitle}>Set Bluffs</ThemedText>
+            <ThemedText style={[styles.pointHint, { color: colors.icon }]}>
+              Not-in-play good characters the Demon can claim
+            </ThemedText>
+            <ScrollView showsVerticalScrollIndicator={false} style={{ width: '100%' }}>
+              {bluffPool.map((id) => {
+                const char = CHARACTER_MAP.get(id);
+                const token = TOKEN_IMAGES[id];
+                const selected = bluffPickerTemp.has(id);
+                const teamColor = TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
+                return (
+                  <Pressable
+                    key={id}
+                    style={({ pressed }) => [
+                      styles.charPickerRow,
+                      { borderBottomColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' },
+                      selected && { backgroundColor: colorScheme === 'dark' ? '#1a2a1a' : '#f0faf4' },
+                      pressed && { opacity: 0.7 },
+                    ]}
+                    onPress={() => setBluffPickerTemp((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(id)) next.delete(id); else next.add(id);
+                      return next;
+                    })}
+                  >
+                    {token ? (
+                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                      <Image source={token as any} style={styles.charPickerToken} />
+                    ) : (
+                      <View style={[styles.charPickerToken, { backgroundColor: teamColor + '33', borderRadius: 20 }]} />
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <ThemedText style={[styles.charPickerName, { color: colors.text }]}>{char?.name ?? id}</ThemedText>
+                      <ThemedText style={[styles.charPickerTeam, { color: teamColor }]}>{char?.team}</ThemedText>
+                    </View>
+                    {selected && <Ionicons name="checkmark-circle" size={22} color={colors.tint} />}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <View style={styles.modalButtons}>
+              <Pressable style={[styles.modalBtn, { borderColor: colors.icon }]} onPress={() => setBluffPickerVisible(false)}>
+                <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Cancel</ThemedText>
+              </Pressable>
+              <Pressable
+                style={[styles.modalBtn, { backgroundColor: colors.primary, borderColor: colors.primary }]}
+                onPress={async () => {
+                  await setBluffs({ sessionId: sessionId as Id<'sessions'>, bluffs: Array.from(bluffPickerTemp) });
+                  setBluffPickerVisible(false);
+                }}
+              >
+                <ThemedText style={{ color: '#fff', fontWeight: '700' }}>
+                  {bluffPickerTemp.size > 0 ? `Set ${bluffPickerTemp.size} Bluff${bluffPickerTemp.size !== 1 ? 's' : ''}` : 'Clear'}
+                </ThemedText>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Fabled / loric picker modal ───────────────────────────── */}
+      <Modal visible={fabledPickerVisible} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { backgroundColor: colors.background, maxHeight: '80%' }]}>
+            <ThemedText style={styles.modalTitle}>
+              {fabledPickerFilter === 'fabled' ? 'Fabled' : 'Loric'}
+            </ThemedText>
+            <ScrollView showsVerticalScrollIndicator={false} style={{ width: '100%' }}>
+              {fabledPool.filter(c => c.team === fabledPickerFilter).map((char) => {
+                const token = TOKEN_IMAGES[char.id];
+                const selected = fabledPickerTemp.has(char.id);
+                const teamColor = TEAM_COLOR[char.team] ?? colors.tint;
+                return (
+                  <Pressable
+                    key={char.id}
+                    style={({ pressed }) => [
+                      styles.charPickerRow,
+                      { borderBottomColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' },
+                      selected && { backgroundColor: colorScheme === 'dark' ? '#1a2a1a' : '#f0faf4' },
+                      pressed && { opacity: 0.7 },
+                    ]}
+                    onPress={() => setFabledPickerTemp((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(char.id)) next.delete(char.id); else next.add(char.id);
+                      return next;
+                    })}
+                  >
+                    {token ? (
+                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                      <Image source={token as any} style={styles.charPickerToken} />
+                    ) : (
+                      <View style={[styles.charPickerToken, { backgroundColor: teamColor + '33', borderRadius: 20 }]} />
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <ThemedText style={[styles.charPickerName, { color: colors.text }]}>{char.name}</ThemedText>
+                      <ThemedText style={[styles.charPickerTeam, { color: teamColor }]}>{char.ability}</ThemedText>
+                    </View>
+                    {selected && <Ionicons name="checkmark-circle" size={22} color={colors.tint} />}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <View style={styles.modalButtons}>
+              <Pressable style={[styles.modalBtn, { borderColor: colors.icon }]} onPress={() => setFabledPickerVisible(false)}>
+                <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Cancel</ThemedText>
+              </Pressable>
+              <Pressable
+                style={[styles.modalBtn, { backgroundColor: colors.primary, borderColor: colors.primary }]}
+                onPress={async () => {
+                  await setFabled({ sessionId: sessionId as Id<'sessions'>, fabled: Array.from(fabledPickerTemp) });
+                  setFabledPickerVisible(false);
+                }}
+              >
+                <ThemedText style={{ color: '#fff', fontWeight: '700' }}>Done</ThemedText>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Pre-assign character picker ───────────────────────────── */}
+      <Modal visible={preAssignPickerVisible} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { backgroundColor: colors.background, maxHeight: '85%' }]}>
+            <ThemedText style={styles.modalTitle}>
+              {selectedPlayer?.character ? 'Change Character' : 'Assign Character'}
+            </ThemedText>
+            <ThemedText style={[styles.pointHint, { color: colors.icon }]}>
+              {selectedPlayer?.displayName} · bag characters only
+            </ThemedText>
+            <ScrollView showsVerticalScrollIndicator={false} style={{ width: '100%' }}>
+              {(session?.bag ?? []).map((id) => {
+                const char = CHARACTER_MAP.get(id);
+                const token = TOKEN_IMAGES[id];
+                const assignedTo = players?.find((p) => !p.isStoryteller && p.character === id && p._id !== selectedPlayer?._id);
+                const isAssignedToMe = selectedPlayer?.character === id;
+                const teamColor = TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
+                return (
+                  <Pressable
+                    key={id}
+                    style={({ pressed }) => [
+                      styles.charPickerRow,
+                      { borderBottomColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' },
+                      isAssignedToMe && { backgroundColor: colorScheme === 'dark' ? '#1a2a1a' : '#f0faf4' },
+                      !!assignedTo && { opacity: 0.45 },
+                      pressed && { opacity: 0.7 },
+                    ]}
+                    disabled={!!assignedTo}
+                    onPress={async () => {
+                      await setPlayerCharacter({ userId: selectedPlayer!._id as Id<'users'>, characterId: id });
+                      setPreAssignPickerVisible(false);
+                      setSelectedPlayer(null);
+                    }}
+                  >
+                    {token ? (
+                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                      <Image source={token as any} style={styles.charPickerToken} />
+                    ) : (
+                      <View style={[styles.charPickerToken, { backgroundColor: teamColor + '33', borderRadius: 20 }]} />
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <ThemedText style={[styles.charPickerName, { color: colors.text }]}>{char?.name ?? id}</ThemedText>
+                      {assignedTo ? (
+                        <ThemedText style={[styles.charPickerTeam, { color: '#EF4444' }]}>→ {assignedTo.displayName}</ThemedText>
+                      ) : (
+                        <ThemedText style={[styles.charPickerTeam, { color: teamColor }]}>{char?.team}</ThemedText>
+                      )}
+                    </View>
+                    {isAssignedToMe && <Ionicons name="checkmark-circle" size={22} color={colors.tint} />}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <View style={styles.modalButtons}>
+              {selectedPlayer?.character && (
+                <Pressable
+                  style={[styles.modalBtn, { borderColor: '#EF4444' }]}
+                  onPress={async () => {
+                    await setPlayerCharacter({ userId: selectedPlayer!._id as Id<'users'>, characterId: undefined });
+                    setPreAssignPickerVisible(false);
+                    setSelectedPlayer(null);
+                  }}
+                >
+                  <ThemedText style={{ color: '#EF4444', fontWeight: '600' }}>Clear</ThemedText>
+                </Pressable>
+              )}
+              <Pressable
+                style={[styles.modalBtn, { borderColor: colors.icon }]}
+                onPress={() => setPreAssignPickerVisible(false)}
+              >
+                <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Cancel</ThemedText>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* ── Incoming message modal ─────────────────────────────────── */}
       <Modal visible={currentMessage !== null} transparent animationType="slide">
         <View style={styles.modalOverlay}>
@@ -1361,6 +1681,7 @@ export default function LobbyScreen() {
                   seatCount={seatCount}
                   highlighted={new Set(currentMessage.seatNumbers ?? [])}
                   colors={colors}
+                  showCharacters={isStoryteller}
                 />
               </>
             ) : (
@@ -1441,7 +1762,11 @@ export default function LobbyScreen() {
                 {!isStoryteller && isGameActive && isSeated && (
                   <Pressable
                     style={[styles.incomingSecBtn, { borderColor: colors.icon }]}
-                    onPress={() => { setPlayerPointSeats(new Set()); setPlayerPointVisible(true); }}
+                    onPress={() => {
+                      if (currentMessage) acknowledgeMessage({ messageId: currentMessage._id });
+                      setPlayerPointSeats(new Set());
+                      setPlayerPointVisible(true);
+                    }}
                   >
                     <Ionicons name="hand-left-outline" size={14} color={colors.text} />
                     <ThemedText style={[styles.incomingSecBtnText, { color: colors.text }]}>Point</ThemedText>
@@ -1635,6 +1960,22 @@ export default function LobbyScreen() {
             )}
             <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
             <Pressable
+              style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              onPress={() => { setMenuVisible(false); setFabledPickerFilter('fabled'); setFabledPickerTemp(new Set(activeFabled)); setFabledPickerVisible(true); }}
+            >
+              <Ionicons name="sparkles-outline" size={20} color={colors.tint} />
+              <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>Add Fabled</ThemedText>
+            </Pressable>
+            <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+            <Pressable
+              style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              onPress={() => { setMenuVisible(false); setFabledPickerFilter('loric'); setFabledPickerTemp(new Set(activeFabled)); setFabledPickerVisible(true); }}
+            >
+              <Ionicons name="moon-outline" size={20} color={colors.tint} />
+              <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>Add Loric</ThemedText>
+            </Pressable>
+            <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+            <Pressable
               style={({ pressed }) => [styles.actionRow, styles.actionRowCancel, { opacity: pressed ? 0.6 : 1 }]}
               onPress={() => setMenuVisible(false)}
             >
@@ -1715,9 +2056,11 @@ export default function LobbyScreen() {
                       {char?.team?.toUpperCase()}
                     </ThemedText>
                   </View>
-                  <ThemedText style={[styles.charInfoPlayer, { color: colors.icon }]}>
-                    {characterInfoTarget.displayName}{characterInfoTarget.isDead ? ' · dead' : ''}
-                  </ThemedText>
+                  {!!characterInfoTarget.displayName && (
+                    <ThemedText style={[styles.charInfoPlayer, { color: colors.icon }]}>
+                      {characterInfoTarget.displayName}{characterInfoTarget.isDead ? ' · dead' : ''}
+                    </ThemedText>
+                  )}
                   <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0', marginVertical: 4 }]} />
                   <ThemedText style={[styles.charInfoAbility, { color: colors.text }]}>
                     {char?.ability}
@@ -2334,5 +2677,30 @@ const styles = StyleSheet.create({
   phasePillText: {
     fontSize: 13,
     fontWeight: '700',
+  },
+
+  // Bottom-left bluff / fabled panel
+  bottomLeftPanel: {
+    position: 'absolute',
+    left: 12,
+    bottom: 12,
+    gap: 8,
+  },
+  panelLabel: {
+    fontSize: 9,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 1.2,
+    marginBottom: 2,
+  },
+  panelTokenRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
+  panelToken: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
   },
 });

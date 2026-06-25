@@ -44,12 +44,14 @@ const TEAM_LABEL: Record<BagTeam, string> = {
   demon: 'Demon',
 };
 
-const TEAM_COLOR: Record<BagTeam, string> = {
+const TEAM_COLOR: Record<string, string> = {
   townsfolk: '#0a7ea4',
   outsider: '#6366F1',
   minion: '#F97316',
   demon: '#EF4444',
 };
+
+const BLUFF_COLOR = '#F59E0B';
 
 type SectionData = { title: BagTeam; data: Character[]; required: number };
 
@@ -60,6 +62,7 @@ type BagTabProps = {
   seatCount: number;
   script: string[];
   currentBag: string[];
+  currentBluffs: string[];
   colors: typeof Colors.light;
   colorScheme: 'light' | 'dark';
 };
@@ -71,30 +74,33 @@ export function BagTab({
   seatCount,
   script,
   currentBag,
+  currentBluffs,
   colors,
   colorScheme,
 }: BagTabProps) {
   const [selected, setSelected] = useState<Set<string>>(() => new Set(currentBag));
+  const [bluffsSelected, setBluffsSelected] = useState<Set<string>>(() => new Set(currentBluffs));
   const [outsiderAdj, setOutsiderAdj] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [collapsed, setCollapsed] = useState<Set<BagTeam>>(() => new Set());
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
 
-  function toggleSection(team: BagTeam) {
+  function toggleSection(key: string) {
     setCollapsed((prev) => {
       const next = new Set(prev);
-      if (next.has(team)) next.delete(team);
-      else next.add(team);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   }
 
   const setBag = useMutation(api.sessions.setBag);
+  const setBluffs = useMutation(api.sessions.setBluffs);
 
   const base = getBaseComposition(seatCount);
   const comp = applyAdj(base, outsiderAdj);
 
-  // Only show characters that are on the current script, grouped by team
   const scriptSet = new Set(script);
+
   const sections: SectionData[] = BAG_TEAMS
     .map((team) => ({
       title: team,
@@ -103,6 +109,11 @@ export function BagTab({
         .sort((a, b) => a.name.localeCompare(b.name)),
     }))
     .filter((s) => s.data.length > 0);
+
+  // Good chars from script not already in the bag — valid bluff pool
+  const bluffPool = CHARACTERS.filter(
+    (c) => (c.team === 'townsfolk' || c.team === 'outsider') && scriptSet.has(c.id) && !selected.has(c.id),
+  ).sort((a, b) => a.name.localeCompare(b.name));
 
   function handleShuffle() {
     const next = new Set<string>();
@@ -118,10 +129,36 @@ export function BagTab({
       }
     }
     setSelected(next);
+
+    // Pick 3 random bluffs from remaining good chars not in the new bag
+    const remaining = CHARACTERS.filter(
+      (c) => (c.team === 'townsfolk' || c.team === 'outsider') && scriptSet.has(c.id) && !next.has(c.id),
+    );
+    for (let i = remaining.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [remaining[i], remaining[j]] = [remaining[j], remaining[i]];
+    }
+    setBluffsSelected(new Set(remaining.slice(0, 3).map((c) => c.id)));
   }
 
   function toggle(id: string) {
     setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    // Remove from bluffs if it's being added to the bag
+    setBluffsSelected((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }
+
+  function toggleBluff(id: string) {
+    setBluffsSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -143,12 +180,12 @@ export function BagTab({
   async function handleSave() {
     setSaving(true);
     try {
-      // Only save IDs that are actually in the script
       const validIds = Array.from(selected).filter((id) => {
         const char = CHARACTER_MAP.get(id);
         return char && (BAG_TEAMS as readonly string[]).includes(char.team) && scriptSet.has(id);
       });
       await setBag({ sessionId, bag: validIds });
+      await setBluffs({ sessionId, bluffs: Array.from(bluffsSelected) });
     } finally {
       setSaving(false);
     }
@@ -167,6 +204,8 @@ export function BagTab({
     );
   }
 
+  const bluffsCollapsed = collapsed.has('bluffs');
+
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <SectionList
@@ -175,7 +214,6 @@ export function BagTab({
         stickySectionHeadersEnabled
         ListHeaderComponent={
           <View style={[styles.listHeader, { backgroundColor: colors.background, borderBottomColor: borderColor }]}>
-            {/* Player count + composition summary */}
             <ThemedText style={[styles.compTitle, { color: colors.text }]}>
               {seatCount} Players
             </ThemedText>
@@ -275,6 +313,68 @@ export function BagTab({
             </Pressable>
           );
         }}
+        ListFooterComponent={
+          bluffPool.length > 0 ? (
+            <View>
+              {/* Bluffs section header */}
+              <Pressable
+                style={[styles.sectionHeader, { backgroundColor: sectionBg, borderLeftColor: BLUFF_COLOR }]}
+                onPress={() => toggleSection('bluffs')}
+              >
+                <ThemedText style={[styles.sectionTitle, { color: BLUFF_COLOR }]}>BLUFFS</ThemedText>
+                <View style={styles.sectionRight}>
+                  <ThemedText style={[styles.sectionCount, { color: bluffsSelected.size > 0 ? BLUFF_COLOR : colors.icon }]}>
+                    {bluffsSelected.size} selected
+                  </ThemedText>
+                  <Ionicons
+                    name={bluffsCollapsed ? 'chevron-forward' : 'chevron-down'}
+                    size={14}
+                    color={colors.icon}
+                  />
+                </View>
+              </Pressable>
+
+              {!bluffsCollapsed && bluffPool.map((item) => {
+                const isBluff = bluffsSelected.has(item.id);
+                const token = TOKEN_IMAGES[item.id];
+                return (
+                  <Pressable
+                    key={item.id}
+                    style={({ pressed }) => [
+                      styles.charRow,
+                      {
+                        backgroundColor: colors.background,
+                        borderBottomColor: borderColor,
+                        opacity: pressed ? 0.7 : 1,
+                      },
+                      isBluff && {
+                        backgroundColor: colorScheme === 'dark' ? '#2a2210' : '#fffbeb',
+                      },
+                    ]}
+                    onPress={() => toggleBluff(item.id)}
+                  >
+                    <View style={[styles.tokenWrap, !isBluff && styles.tokenDimmed]}>
+                      {token ? (
+                        <Image source={token} style={styles.tokenImage} />
+                      ) : (
+                        <View style={[styles.tokenPlaceholder, { backgroundColor: TEAM_COLOR[item.team] + '33' }]} />
+                      )}
+                    </View>
+                    <View style={styles.charInfo}>
+                      <ThemedText style={styles.charName}>{item.name}</ThemedText>
+                      <ThemedText style={[styles.charAbility, { color: colors.icon }]} numberOfLines={2}>
+                        {item.ability}
+                      </ThemedText>
+                    </View>
+                    {isBluff && (
+                      <ThemedText style={[styles.selectedMark, { color: BLUFF_COLOR }]}>✓</ThemedText>
+                    )}
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null
+        }
         contentContainerStyle={styles.listContent}
       />
 
@@ -282,7 +382,7 @@ export function BagTab({
       <View style={[styles.saveBar, { borderTopColor: borderColor, backgroundColor: colors.background }]}>
         {isComplete ? (
           <ThemedText style={[styles.statusText, { color: '#10B981' }]}>
-            Bag complete ✓
+            Bag complete ✓{bluffsSelected.size > 0 ? ` · ${bluffsSelected.size} bluff${bluffsSelected.size !== 1 ? 's' : ''}` : ''}
           </ThemedText>
         ) : (
           <ThemedText style={[styles.statusText, { color: colors.icon }]}>

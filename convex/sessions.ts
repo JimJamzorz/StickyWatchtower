@@ -172,11 +172,31 @@ export const getSessionById = query({
       bag: v.optional(v.array(v.string())),
       phase: v.optional(v.union(v.literal("night"), v.literal("day"))),
       round: v.optional(v.number()),
+      bluffs: v.optional(v.array(v.string())),
+      fabled: v.optional(v.array(v.string())),
     }),
     v.null(),
   ),
   handler: async (ctx, { sessionId }) => {
     return ctx.db.get(sessionId);
+  },
+});
+
+export const setBluffs = mutation({
+  args: { sessionId: v.id("sessions"), bluffs: v.array(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, bluffs }) => {
+    await ctx.db.patch(sessionId, { bluffs });
+    return null;
+  },
+});
+
+export const setFabled = mutation({
+  args: { sessionId: v.id("sessions"), fabled: v.array(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, { sessionId, fabled }) => {
+    await ctx.db.patch(sessionId, { fabled });
+    return null;
   },
 });
 
@@ -343,17 +363,35 @@ export const startGame = mutation({
       .filter((p) => !p.isStoryteller && p.seatIndex !== undefined)
       .sort((a, b) => (a.seatIndex ?? 0) - (b.seatIndex ?? 0));
 
-    // Fisher-Yates shuffle
-    for (let i = bag.length - 1; i > 0; i--) {
+    // Respect pre-assigned characters — only shuffle the remainder
+    const preAssigned = new Set(seated.filter((p) => p.character).map((p) => p.character!));
+    const pool = bag.filter((id) => !preAssigned.has(id));
+
+    // Fisher-Yates shuffle on remaining pool
+    for (let i = pool.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
-      [bag[i], bag[j]] = [bag[j], bag[i]];
+      [pool[i], pool[j]] = [pool[j], pool[i]];
     }
 
-    for (let i = 0; i < seated.length && i < bag.length; i++) {
-      await ctx.db.patch(seated[i]._id, { character: bag[i] });
+    let poolIdx = 0;
+    for (const player of seated) {
+      if (!player.character) {
+        if (poolIdx < pool.length) {
+          await ctx.db.patch(player._id, { character: pool[poolIdx++] });
+        }
+      }
     }
 
     await ctx.db.patch(sessionId, { status: "active", phase: "night", round: 1 });
+    return null;
+  },
+});
+
+export const setPlayerCharacter = mutation({
+  args: { userId: v.id("users"), characterId: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, { userId, characterId }) => {
+    await ctx.db.patch(userId, { character: characterId });
     return null;
   },
 });

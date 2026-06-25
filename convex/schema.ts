@@ -16,6 +16,8 @@ export default defineSchema({
     bag: v.optional(v.array(v.string())),
     phase: v.optional(v.union(v.literal("night"), v.literal("day"))),
     round: v.optional(v.number()),
+    bluffs: v.optional(v.array(v.string())),
+    fabled: v.optional(v.array(v.string())),
   }).index("by_code", ["code"]),
 
   messages: defineTable({
