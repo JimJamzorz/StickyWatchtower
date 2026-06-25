@@ -376,6 +376,7 @@ export default function LobbyScreen() {
   const [fabledPickerFilter, setFabledPickerFilter] = useState<'fabled' | 'loric'>('fabled');
   const [fabledPickerTemp, setFabledPickerTemp] = useState<Set<string>>(new Set());
   const [preAssignPickerVisible, setPreAssignPickerVisible] = useState(false);
+  const [locallyDismissedMessageId, setLocallyDismissedMessageId] = useState<string | null>(null);
   const [playerPointVisible, setPlayerPointVisible] = useState(false);
   const [playerPointSeats, setPlayerPointSeats] = useState<Set<number>>(new Set());
   const [playerPointText, setPlayerPointText] = useState('');
@@ -423,7 +424,8 @@ export default function LobbyScreen() {
     { sessionId: sessionId as Id<'sessions'> },
   );
   const acknowledgedMessages = sessionMessages?.filter((m) => m.acknowledged) ?? [];
-  const currentMessage = myMessages?.[0] ?? null;
+  const rawCurrentMessage = myMessages?.[0] ?? null;
+  const currentMessage = rawCurrentMessage?._id === locallyDismissedMessageId ? null : rawCurrentMessage;
 
   // Vibrate when a new message arrives
   useEffect(() => {
@@ -567,6 +569,13 @@ export default function LobbyScreen() {
     setMessageIncludePoint(true);
     setMessagePointSeats(new Set());
     setMessageCharacterIds([]);
+  }
+
+  function dismissCurrentMessage() {
+    if (currentMessage) {
+      setLocallyDismissedMessageId(currentMessage._id);
+      acknowledgeMessage({ messageId: currentMessage._id });
+    }
   }
 
   async function handleSendPlayerPoint() {
@@ -1748,7 +1757,7 @@ export default function LobbyScreen() {
                   onPress={() => {
                     setReplyText('');
                     setReplyTextVisible(false);
-                    currentMessage && acknowledgeMessage({ messageId: currentMessage._id });
+                    dismissCurrentMessage();
                   }}
                 >
                   <Text style={styles.gotItBtnText}>Got it</Text>
@@ -1763,7 +1772,7 @@ export default function LobbyScreen() {
                   <Pressable
                     style={[styles.incomingSecBtn, { borderColor: colors.icon }]}
                     onPress={() => {
-                      if (currentMessage) acknowledgeMessage({ messageId: currentMessage._id });
+                      dismissCurrentMessage();
                       setPlayerPointSeats(new Set());
                       setPlayerPointVisible(true);
                     }}
@@ -1778,15 +1787,16 @@ export default function LobbyScreen() {
                     if (isStoryteller && currentMessage?.fromUserId) {
                       const sender = players?.find(p => p._id === currentMessage.fromUserId);
                       if (sender) {
+                        dismissCurrentMessage();
                         setMessagingPlayer(sender as PlayerRecord);
                         setMessageText('');
                         setMessageIncludePoint(false);
                         setMessagePointSeats(new Set());
                         setMessageCharacterIds([]);
-                        acknowledgeMessage({ messageId: currentMessage._id });
                         return;
                       }
                     }
+                    // Player inline reply — keep modal open, don't dismiss yet
                     setReplyTextVisible(true);
                   }}
                 >
