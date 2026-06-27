@@ -101,6 +101,7 @@ function FilledSeat({
   showCharacter,
   showFlags,
   playerNotes,
+  guessCharacter,
 }: {
   player: PlayerRecord;
   isMe: boolean;
@@ -109,6 +110,7 @@ function FilledSeat({
   showCharacter?: boolean;
   showFlags?: boolean;
   playerNotes?: string[];
+  guessCharacter?: string | null;
 }) {
   const scale = useSharedValue(0);
 
@@ -121,9 +123,11 @@ function FilledSeat({
     transform: [{ scale: scale.value }],
   }));
 
-  const token = showCharacter && player.character ? TOKEN_IMAGES[player.character] : null;
-  const charName = showCharacter && player.character
-    ? (CHARACTER_MAP.get(player.character)?.name ?? null)
+  const effectiveCharacter = showCharacter ? player.character : guessCharacter ?? null;
+  const isGuess = !showCharacter && !!guessCharacter;
+  const token = effectiveCharacter ? TOKEN_IMAGES[effectiveCharacter] : null;
+  const charName = effectiveCharacter
+    ? (CHARACTER_MAP.get(effectiveCharacter)?.name ?? null)
     : null;
 
   return (
@@ -164,6 +168,11 @@ function FilledSeat({
           {showFlags && player.markedForDeath && (
             <View style={styles.markedForDeathBadge}>
               <Ionicons name="close" size={12} color="#fff" />
+            </View>
+          )}
+          {isGuess && token != null && (
+            <View style={styles.guessBadge}>
+              <Text style={styles.guessBadgeText}>?</Text>
             </View>
           )}
         </View>
@@ -234,6 +243,7 @@ function Seat({
   showCharacter,
   showFlags,
   playerNotes,
+  guessCharacter,
   textColor,
   borderColor,
   claimColor,
@@ -253,6 +263,7 @@ function Seat({
   showCharacter?: boolean;
   showFlags?: boolean;
   playerNotes?: string[];
+  guessCharacter?: string | null;
   textColor: string;
   borderColor: string;
   claimColor: string;
@@ -277,7 +288,7 @@ function Seat({
   return (
     <Animated.View style={[styles.seatWrap, animStyle]}>
       {player ? (
-        <FilledSeat player={player} isMe={isMe} textColor={textColor} onPress={onPressPlayer} showCharacter={showCharacter} showFlags={showFlags} playerNotes={playerNotes} />
+        <FilledSeat player={player} isMe={isMe} textColor={textColor} onPress={onPressPlayer} showCharacter={showCharacter} showFlags={showFlags} playerNotes={playerNotes} guessCharacter={guessCharacter} />
       ) : (
         <EmptySeat
           canInteract={canClaim || canFill}
@@ -411,6 +422,9 @@ export default function LobbyScreen() {
   const [notesTarget, setNotesTarget] = useState<PlayerRecord | null>(null);
   const [noteInput, setNoteInput] = useState('');
   const [notes, setNotes] = useState<Record<string, string[]>>({});
+  const [guesses, setGuesses] = useState<Record<string, string>>({});
+  const [playerMenuTarget, setPlayerMenuTarget] = useState<PlayerRecord | null>(null);
+  const [guessPickerTarget, setGuessPickerTarget] = useState<PlayerRecord | null>(null);
   const [menuVisible, setMenuVisible] = useState(false);
   const [seatsModalVisible, setSeatsModalVisible] = useState(false);
   const [characterInfoTarget, setCharacterInfoTarget] = useState<PlayerRecord | null>(null);
@@ -580,6 +594,24 @@ export default function LobbyScreen() {
     AsyncStorage.setItem(notesKey, JSON.stringify(next));
   }
 
+  // Load per-session character guesses from local storage
+  const guessesKey = `player_guesses_${sessionId}`;
+  useEffect(() => {
+    AsyncStorage.getItem(guessesKey).then((json) => {
+      if (json) { try { setGuesses(JSON.parse(json)); } catch {} }
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guessesKey]);
+
+  function saveGuess(playerId: string, characterId: string | null) {
+    setGuesses((prev) => {
+      const next = { ...prev };
+      if (characterId === null) { delete next[playerId]; } else { next[playerId] = characterId; }
+      AsyncStorage.setItem(guessesKey, JSON.stringify(next));
+      return next;
+    });
+  }
+
   function addNote(playerId: string) {
     if (!noteInput.trim()) return;
     const current = notes[playerId] ?? [];
@@ -651,7 +683,7 @@ export default function LobbyScreen() {
     if (!replyText.trim() || !currentMessage) return;
     const msg = currentMessage;
     const text = replyText.trim();
-    const recipientId = isStoryteller && msg.fromUserId
+    const recipientId = msg.fromUserId
       ? msg.fromUserId as Id<'users'>
       : players?.find((p) => p.isStoryteller)?._id as Id<'users'> | undefined;
     if (!recipientId) return;
@@ -926,10 +958,11 @@ export default function LobbyScreen() {
                 onClaim={() => handleClaimSeat(i)}
                 canFill={isStoryteller && !player}
                 onFill={() => { setFillerSeat(i); setFillerName(''); }}
-                onPressPlayer={player ? (isStoryteller ? () => setSelectedPlayer(player) : () => (player.isRevealed ? setCharacterInfoTarget(player) : setNotesTarget(player))) : undefined}
+                onPressPlayer={player ? (isStoryteller ? () => setSelectedPlayer(player) : () => setPlayerMenuTarget(player)) : undefined}
                 showCharacter={(isStoryteller) || !!(isGameActive && player?.isRevealed)}
                 showFlags={isStoryteller}
                 playerNotes={player ? (notes[player._id] ?? []) : undefined}
+                guessCharacter={(!isStoryteller && player && !player.isRevealed) ? (guesses[player._id] ?? null) : null}
                 textColor={colors.text}
                 borderColor={colors.icon}
                 claimColor={colors.tint}
@@ -2203,6 +2236,140 @@ export default function LobbyScreen() {
         </Pressable>
       </Modal>
 
+      {/* ── Player action menu (non-storyteller) ─────────────────── */}
+      <Modal visible={playerMenuTarget !== null} transparent animationType="fade">
+        <Pressable style={styles.modalOverlay} onPress={() => setPlayerMenuTarget(null)}>
+          <View style={[styles.actionSheet, { backgroundColor: colors.background }]}>
+            <ThemedText style={[styles.actionSheetName, { color: colors.text }]}>
+              {playerMenuTarget?.displayName}
+            </ThemedText>
+            <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+            <Pressable
+              style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              onPress={() => {
+                const target = playerMenuTarget;
+                setPlayerMenuTarget(null);
+                setMessagingPlayer(target);
+                setMessageText('');
+                setMessageIncludePoint(false);
+                setMessagePointSeats(new Set());
+                setMessageCharacterIds([]);
+              }}
+            >
+              <Ionicons name="chatbubble-outline" size={20} color={colors.tint} />
+              <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>Message</ThemedText>
+            </Pressable>
+            <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+            <Pressable
+              style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              onPress={() => { setNotesTarget(playerMenuTarget); setPlayerMenuTarget(null); }}
+            >
+              <Ionicons name="document-text-outline" size={20} color={colors.tint} />
+              <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>Notes</ThemedText>
+            </Pressable>
+            {isGameActive && (session?.script?.length ?? 0) > 0 && (
+              <>
+                <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+                <Pressable
+                  style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+                  onPress={() => { setGuessPickerTarget(playerMenuTarget); setPlayerMenuTarget(null); }}
+                >
+                  <Ionicons name="help-circle-outline" size={20} color={colors.tint} />
+                  <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>
+                    {playerMenuTarget && guesses[playerMenuTarget._id] ? 'Change Guess' : 'Guess Character'}
+                  </ThemedText>
+                </Pressable>
+              </>
+            )}
+            {playerMenuTarget?.isRevealed && (
+              <>
+                <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+                <Pressable
+                  style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+                  onPress={() => { setCharacterInfoTarget(playerMenuTarget); setPlayerMenuTarget(null); }}
+                >
+                  <Ionicons name="information-circle-outline" size={20} color={colors.tint} />
+                  <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>View Character</ThemedText>
+                </Pressable>
+              </>
+            )}
+            <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+            <Pressable
+              style={({ pressed }) => [styles.actionRow, styles.actionRowCancel, { opacity: pressed ? 0.6 : 1 }]}
+              onPress={() => setPlayerMenuTarget(null)}
+            >
+              <ThemedText style={[styles.actionRowText, { color: colors.icon }]}>Cancel</ThemedText>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Modal>
+
+      {/* ── Guess character picker (non-storyteller) ─────────────── */}
+      <Modal visible={guessPickerTarget !== null} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { backgroundColor: colors.background, maxHeight: '80%' }]}>
+            <ThemedText style={styles.modalTitle}>
+              Guess — {guessPickerTarget?.displayName}
+            </ThemedText>
+            <ScrollView showsVerticalScrollIndicator={false} style={{ width: '100%' }}>
+              {(session?.script ?? []).map((id) => {
+                const char = CHARACTER_MAP.get(id);
+                const token = TOKEN_IMAGES[id];
+                const isSelected = guessPickerTarget ? guesses[guessPickerTarget._id] === id : false;
+                const teamColor = TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
+                return (
+                  <Pressable
+                    key={id}
+                    style={({ pressed }) => [
+                      styles.charPickerRow,
+                      { borderBottomColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' },
+                      isSelected && { backgroundColor: colorScheme === 'dark' ? '#1a2a1a' : '#f0faf4' },
+                      pressed && { opacity: 0.7 },
+                    ]}
+                    onPress={() => {
+                      if (guessPickerTarget) saveGuess(guessPickerTarget._id, isSelected ? null : id);
+                      setGuessPickerTarget(null);
+                    }}
+                  >
+                    {token ? (
+                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                      <Image source={token as any} style={styles.charPickerToken} />
+                    ) : (
+                      <View style={[styles.charPickerToken, { backgroundColor: teamColor + '33', borderRadius: 20 }]} />
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <ThemedText style={[styles.charPickerName, { color: colors.text }]}>
+                        {char?.name ?? id}
+                      </ThemedText>
+                      <ThemedText style={[styles.charPickerTeam, { color: teamColor }]}>
+                        {char?.team}
+                      </ThemedText>
+                    </View>
+                    {isSelected && <Ionicons name="checkmark-circle" size={22} color={colors.tint} />}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <View style={styles.modalButtons}>
+              {guessPickerTarget && guesses[guessPickerTarget._id] && (
+                <Pressable
+                  style={[styles.modalBtn, { borderColor: '#EF4444' }]}
+                  onPress={() => { if (guessPickerTarget) saveGuess(guessPickerTarget._id, null); setGuessPickerTarget(null); }}
+                >
+                  <ThemedText style={{ color: '#EF4444', fontWeight: '600' }}>Clear</ThemedText>
+                </Pressable>
+              )}
+              <Pressable
+                style={[styles.modalBtn, { borderColor: colors.icon }]}
+                onPress={() => setGuessPickerTarget(null)}
+              >
+                <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Cancel</ThemedText>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* ── Storyteller menu action sheet ─────────────────────────── */}
       <Modal visible={menuVisible} transparent animationType="fade">
         <Pressable style={styles.modalOverlay} onPress={() => setMenuVisible(false)}>
@@ -2499,6 +2666,23 @@ export default function LobbyScreen() {
               {!!fillerShow.text && (
                 <Text style={styles.fillerShowText}>{fillerShow.text}</Text>
               )}
+              {fillerShow.characterIds?.length ? (
+                <View style={styles.fillerShowTokens}>
+                  {fillerShow.characterIds.map((id) => (
+                    <View key={id} style={styles.fillerShowTokenItem}>
+                      {TOKEN_IMAGES[id] ? (
+                        <Image
+                          source={TOKEN_IMAGES[id] as any}
+                          style={styles.fillerShowTokenImg}
+                        />
+                      ) : null}
+                      <Text style={styles.fillerShowTokenName}>
+                        {CHARACTER_MAP.get(id)?.name ?? id}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
               <PointCircle
                 players={circlePlayers}
                 seatCount={seatCount}
@@ -2662,6 +2846,22 @@ const styles = StyleSheet.create({
     backgroundColor: '#EF4444',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  guessBadge: {
+    position: 'absolute',
+    top: 2,
+    left: 2,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#6366F1',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guessBadgeText: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '700',
   },
   ghostVoteUsedLabel: {
     fontSize: 8,
