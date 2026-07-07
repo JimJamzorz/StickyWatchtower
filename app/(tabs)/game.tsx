@@ -1036,10 +1036,10 @@ export default function LobbyScreen() {
                   onPress={() => removePlayerReminder({ sessionId: sessionId as Id<'sessions'>, targetUserId: player._id, text: rem.text, characterId: rem.characterId })}
                   hitSlop={4}
                 >
-                  {remTokenImage && (
+                  {remTokenImage ? (
                     // eslint-disable-next-line @typescript-eslint/no-explicit-any
                     <Image source={remTokenImage as any} style={styles.remTokenImg} />
-                  )}
+                  ) : null}
                   <ThemedText style={[styles.remTokenText, { color }]} numberOfLines={1}>
                     {rem.text.slice(0, 4)}
                   </ThemedText>
