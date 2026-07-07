@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery } from 'convex/react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -16,6 +16,7 @@ import { api } from '@/convex/_generated/api';
 import { ThemedText } from '@/components/themed-text';
 import { Colors } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import { useDeviceId } from '@/hooks/use-device-id';
 
 export default function HomeScreen() {
   const colorScheme = useColorScheme() ?? 'light';
@@ -25,29 +26,7 @@ export default function HomeScreen() {
   const [displayName, setDisplayName] = useState('');
   const [gameCode, setGameCode] = useState('');
   const [loading, setLoading] = useState(false);
-  const [deviceId, setDeviceId] = useState<string | null>(null);
-
-  useEffect(() => {
-    async function load() {
-      if (Platform.OS === 'ios') {
-        const { getIosIdForVendorAsync } = await import('expo-application');
-        setDeviceId(await getIosIdForVendorAsync());
-      } else if (Platform.OS === 'android') {
-        const { getAndroidId } = await import('expo-application');
-        setDeviceId(getAndroidId());
-      } else {
-        // Web: persist a UUID in localStorage
-        const KEY = 'swt_device_id';
-        let id = localStorage.getItem(KEY);
-        if (!id) {
-          id = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-          localStorage.setItem(KEY, id);
-        }
-        setDeviceId(id);
-      }
-    }
-    load();
-  }, []);
+  const deviceId = useDeviceId();
 
   const activeSession = useQuery(
     api.sessions.findActiveSession,

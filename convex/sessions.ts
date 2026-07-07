@@ -1,8 +1,25 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { mutation, query, type QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
 
 const CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_SEATS = 15;
+
+// The deviceId acts as the caller's credential: it is chosen client-side at
+// join time and never returned to other players, so a userId sniffed from the
+// network is not enough to impersonate someone. Returns null (instead of
+// throwing) so queries degrade gracefully when a user has been kicked or the
+// session was deleted.
+async function getVerifiedCaller(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+  deviceId: string | undefined,
+): Promise<Doc<"users"> | null> {
+  const user = await ctx.db.get(userId);
+  if (!user) return null;
+  if (user.deviceId && user.deviceId !== deviceId) return null;
+  return user;
+}
 
 function generateCode(): string {
   return Array.from(
@@ -154,7 +171,11 @@ export const claimSeat = mutation({
 });
 
 export const getSessionById = query({
-  args: { sessionId: v.id("sessions") },
+  args: {
+    sessionId: v.id("sessions"),
+    userId: v.id("users"),
+    deviceId: v.optional(v.string()),
+  },
   returns: v.union(
     v.object({
       _id: v.id("sessions"),
@@ -183,8 +204,17 @@ export const getSessionById = query({
     }),
     v.null(),
   ),
-  handler: async (ctx, { sessionId }) => {
-    return ctx.db.get(sessionId);
+  handler: async (ctx, { sessionId, userId, deviceId }): Promise<Doc<"sessions"> | null> => {
+    const caller = await getVerifiedCaller(ctx, userId, deviceId);
+    if (!caller || caller.sessionId !== sessionId) return null;
+
+    const session = await ctx.db.get(sessionId);
+    if (!session) return null;
+    if (caller.isStoryteller) return session;
+
+    // Players never receive the bag, bluffs, or storyteller reminders
+    const { bag, bluffs, playerReminders, ...visible } = session;
+    return visible;
   },
 });
 
@@ -231,7 +261,11 @@ export const advanceToNight = mutation({
 });
 
 export const listPlayers = query({
-  args: { sessionId: v.id("sessions") },
+  args: {
+    sessionId: v.id("sessions"),
+    userId: v.id("users"),
+    deviceId: v.optional(v.string()),
+  },
   returns: v.array(
     v.object({
       _id: v.id("users"),
@@ -248,11 +282,30 @@ export const listPlayers = query({
       ghostVoteUsed: v.optional(v.boolean()),
     }),
   ),
-  handler: async (ctx, { sessionId }) => {
-    return ctx.db
+  handler: async (ctx, { sessionId, userId, deviceId }): Promise<Doc<"users">[]> => {
+    const caller = await getVerifiedCaller(ctx, userId, deviceId);
+    if (!caller || caller.sessionId !== sessionId) return [];
+
+    const players = await ctx.db
       .query("users")
       .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
       .collect();
+    if (caller.isStoryteller) return players;
+
+    // Players see characters only once revealed (or their own), and never
+    // deviceIds or the storyteller's markedForDeath flag
+    return players.map((p) => ({
+      _id: p._id,
+      _creationTime: p._creationTime,
+      displayName: p.displayName,
+      sessionId: p.sessionId,
+      isStoryteller: p.isStoryteller,
+      seatIndex: p.seatIndex,
+      character: p._id === caller._id || p.isRevealed ? p.character : undefined,
+      isDead: p.isDead,
+      isRevealed: p.isRevealed,
+      ghostVoteUsed: p.ghostVoteUsed,
+    }));
   },
 });
 
@@ -505,7 +558,7 @@ const MESSAGE_TYPE = v.optional(
 );
 
 export const getMyMessages = query({
-  args: { userId: v.id("users") },
+  args: { userId: v.id("users"), deviceId: v.optional(v.string()) },
   returns: v.array(
     v.object({
       _id: v.id("messages"),
@@ -522,7 +575,10 @@ export const getMyMessages = query({
       fromPlayerName: v.optional(v.string()),
     }),
   ),
-  handler: async (ctx, { userId }) => {
+  handler: async (ctx, { userId, deviceId }) => {
+    const caller = await getVerifiedCaller(ctx, userId, deviceId);
+    if (!caller) return [];
+
     const msgs = await ctx.db
       .query("messages")
       .withIndex("by_recipient", (q) => q.eq("toUserId", userId))
@@ -556,7 +612,11 @@ export const dismissMessage = mutation({
 });
 
 export const getSessionMessages = query({
-  args: { sessionId: v.id("sessions") },
+  args: {
+    sessionId: v.id("sessions"),
+    userId: v.id("users"),
+    deviceId: v.optional(v.string()),
+  },
   returns: v.array(
     v.object({
       _id: v.id("messages"),
@@ -574,7 +634,11 @@ export const getSessionMessages = query({
       fromPlayerName: v.optional(v.string()),
     }),
   ),
-  handler: async (ctx, { sessionId }) => {
+  handler: async (ctx, { sessionId, userId, deviceId }) => {
+    const caller = await getVerifiedCaller(ctx, userId, deviceId);
+    if (!caller || caller.sessionId !== sessionId || !caller.isStoryteller)
+      return [];
+
     const messages = await ctx.db
       .query("messages")
       .withIndex("by_session", (q) => q.eq("sessionId", sessionId))

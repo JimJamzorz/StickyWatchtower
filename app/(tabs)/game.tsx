@@ -38,6 +38,7 @@ import TOKEN_IMAGES from '@/constants/token-images';
 import { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import { useDeviceId } from '@/hooks/use-device-id';
 
 if (Platform.OS === 'android') {
   UIManager.setLayoutAnimationEnabledExperimental?.(true);
@@ -439,12 +440,23 @@ export default function LobbyScreen() {
   const [characterInfoTarget, setCharacterInfoTarget] = useState<PlayerRecord | null>(null);
   const [reminderPickerTarget, setReminderPickerTarget] = useState<PlayerRecord | null>(null);
 
-  const session = useQuery(api.sessions.getSessionById, {
-    sessionId: sessionId as Id<'sessions'>,
-  });
-  const players = useQuery(api.sessions.listPlayers, {
-    sessionId: sessionId as Id<'sessions'>,
-  });
+  const deviceId = useDeviceId();
+  const callerArgs =
+    deviceId === undefined
+      ? null
+      : {
+          userId: userId as Id<'users'>,
+          deviceId: deviceId ?? undefined,
+        };
+
+  const session = useQuery(
+    api.sessions.getSessionById,
+    callerArgs ? { sessionId: sessionId as Id<'sessions'>, ...callerArgs } : 'skip',
+  );
+  const players = useQuery(
+    api.sessions.listPlayers,
+    callerArgs ? { sessionId: sessionId as Id<'sessions'>, ...callerArgs } : 'skip',
+  );
 
   const setSeatCount = useMutation(api.sessions.setSeatCount);
   const claimSeat = useMutation(api.sessions.claimSeat);
@@ -472,12 +484,15 @@ export default function LobbyScreen() {
   const setGhostVoteUsed = useMutation(api.sessions.setGhostVoteUsed);
 
 
-  const myMessages = useQuery(api.sessions.getMyMessages, {
-    userId: userId as Id<'users'>,
-  });
+  const myMessages = useQuery(
+    api.sessions.getMyMessages,
+    callerArgs ?? 'skip',
+  );
   const sessionMessages = useQuery(
     api.sessions.getSessionMessages,
-    { sessionId: sessionId as Id<'sessions'> },
+    callerArgs && isStoryteller
+      ? { sessionId: sessionId as Id<'sessions'>, ...callerArgs }
+      : 'skip',
   );
   const acknowledgedMessages = sessionMessages?.filter((m) => m.acknowledged) ?? [];
   const rawCurrentMessage = myMessages?.[0] ?? null;
