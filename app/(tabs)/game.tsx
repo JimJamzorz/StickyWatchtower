@@ -30,6 +30,8 @@ import { PlayerScriptTab } from '@/components/player-script-tab';
 import { ScriptTab } from '@/components/script-tab';
 import { ThemedText } from '@/components/themed-text';
 import { TodoTab } from '@/components/todo-tab';
+import type { ReminderSuggestion } from '@/constants/character-automations';
+import { CHARACTER_AUTOMATIONS } from '@/constants/character-automations';
 import { CHARACTER_MAP, CHARACTERS } from '@/constants/characters';
 import { Colors } from '@/constants/theme';
 import TOKEN_IMAGES from '@/constants/token-images';
@@ -47,14 +49,14 @@ const BUBBLE = 64;
 const BUBBLE_R = BUBBLE / 2;
 const WRAP_W = 88;
 
-const REM = 26;       // reminder token diameter
+const REM = 34;       // reminder token diameter
 const REM_R = REM / 2;
 const REM_GAP = 5;    // gap between tokens
 
-const POINT_BUBBLE = 36;
+const POINT_BUBBLE = 48;
 const POINT_BUBBLE_R = POINT_BUBBLE / 2;
-const POINT_WRAP = 54;
-const POINT_CIRCLE_SIZE = 256;
+const POINT_WRAP = 68;
+const POINT_CIRCLE_SIZE = 320;
 
 const PALETTE = [
   '#c52b2b', '#10B981', '#EF4444', '#8B5CF6',
@@ -153,6 +155,11 @@ function FilledSeat({
               </ThemedText>
             </View>
           )}
+          <View style={styles.playerNameOverlay}>
+            <ThemedText numberOfLines={1} style={[styles.playerNameOverlayText, player.isDead && styles.deadName]}>
+              {isMe ? `${player.displayName} (you)` : player.displayName}
+            </ThemedText>
+          </View>
           {player.isDead && (
             <View style={styles.deadOverlay}>
               <Ionicons name="skull" size={28} color="#fff" />
@@ -176,9 +183,6 @@ function FilledSeat({
             </View>
           )}
         </View>
-        <ThemedText numberOfLines={1} style={[styles.playerName, { color: textColor }, player.isDead && styles.deadName]}>
-          {isMe ? `${player.displayName} (you)` : player.displayName}
-        </ThemedText>
         {showFlags && player.isDead && player.ghostVoteUsed && (
           <ThemedText style={styles.ghostVoteUsedLabel}>ghost vote used</ThemedText>
         )}
@@ -425,6 +429,11 @@ export default function LobbyScreen() {
   const [guesses, setGuesses] = useState<Record<string, string>>({});
   const [playerMenuTarget, setPlayerMenuTarget] = useState<PlayerRecord | null>(null);
   const [guessPickerTarget, setGuessPickerTarget] = useState<PlayerRecord | null>(null);
+  const [reminderAutomation, setReminderAutomation] = useState<{
+    recipientName: string;
+    items: Array<{ suggestion: ReminderSuggestion; targetPlayer: PlayerRecord | null; targetCharName: string }>;
+    checked: Set<number>;
+  } | null>(null);
   const [menuVisible, setMenuVisible] = useState(false);
   const [seatsModalVisible, setSeatsModalVisible] = useState(false);
   const [characterInfoTarget, setCharacterInfoTarget] = useState<PlayerRecord | null>(null);
@@ -795,6 +804,26 @@ export default function LobbyScreen() {
         seatNumbers: messageIncludePoint ? Array.from(messagePointSeats) : undefined,
       });
     }
+
+    if (isStoryteller && charIds && recipientFull?.character) {
+      showAutomationIfApplicable(messagingPlayer.displayName, recipientFull.character, charIds);
+    }
+  }
+
+  function showAutomationIfApplicable(recipientName: string, recipientCharacter: string, charIds: string[]) {
+    const automation = CHARACTER_AUTOMATIONS[recipientCharacter];
+    if (!automation || charIds.length < automation.minSentCharacters) return;
+    const suggestions = automation.getSuggestions(charIds);
+    const items = suggestions.map((suggestion) => {
+      const targetCharId = charIds[suggestion.targetCharacterIndex];
+      const targetPlayer = (players ?? []).find(
+        (p) => !p.isStoryteller && p.character === targetCharId,
+      ) ?? null;
+      const targetCharName = CHARACTER_MAP.get(targetCharId)?.name ?? targetCharId;
+      return { suggestion, targetPlayer, targetCharName };
+    });
+    const checked = new Set(items.map((_, i) => i).filter((i) => items[i].targetPlayer !== null));
+    setReminderAutomation({ recipientName, items, checked });
   }
 
   async function handleAddFiller() {
@@ -999,6 +1028,7 @@ export default function LobbyScreen() {
               }
               const char = CHARACTER_MAP.get(rem.characterId);
               const color = TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
+              const remTokenImage = TOKEN_IMAGES[rem.characterId];
               return (
                 <Pressable
                   key={`${player._id}-${slotIdx}-${rem.text}`}
@@ -1006,8 +1036,12 @@ export default function LobbyScreen() {
                   onPress={() => removePlayerReminder({ sessionId: sessionId as Id<'sessions'>, targetUserId: player._id, text: rem.text, characterId: rem.characterId })}
                   hitSlop={4}
                 >
+                  {remTokenImage && (
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    <Image source={remTokenImage as any} style={styles.remTokenImg} />
+                  )}
                   <ThemedText style={[styles.remTokenText, { color }]} numberOfLines={1}>
-                    {rem.text.slice(0, 3)}
+                    {rem.text.slice(0, 4)}
                   </ThemedText>
                 </Pressable>
               );
@@ -1168,6 +1202,9 @@ export default function LobbyScreen() {
             const recipient = players?.find((p) => p._id === playerId);
             if (recipient && !recipient.deviceId && !recipient.isStoryteller) {
               setFillerShow({ playerName: recipient.displayName, text: '', characterIds });
+            }
+            if (recipient?.character) {
+              showAutomationIfApplicable(recipient.displayName, recipient.character, characterIds);
             }
           }}
           onSendPoint={async (playerId, seatNumbers, text) => {
@@ -2654,6 +2691,104 @@ export default function LobbyScreen() {
         </Pressable>
       </Modal>
 
+      {/* ── Reminder automation modal ────────────────────────────── */}
+      <Modal visible={reminderAutomation !== null} transparent animationType="fade">
+        <Pressable style={styles.modalOverlay} onPress={() => setReminderAutomation(null)}>
+          <Pressable style={[styles.modalBox, { backgroundColor: colors.background }]}>
+            <ThemedText style={styles.modalTitle}>Apply Reminders</ThemedText>
+            <ThemedText style={[styles.pointHint, { color: colors.icon }]}>
+              After messaging {reminderAutomation?.recipientName}
+            </ThemedText>
+
+            {reminderAutomation?.items.map((item, i) => {
+              const isChecked = reminderAutomation.checked.has(i);
+              const canApply = item.targetPlayer !== null;
+              const tokenImg = TOKEN_IMAGES[item.suggestion.reminderCharacterId];
+              return (
+                <Pressable
+                  key={i}
+                  style={[
+                    styles.automationRow,
+                    { borderBottomColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' },
+                    !canApply && { opacity: 0.4 },
+                  ]}
+                  onPress={() => {
+                    if (!canApply) return;
+                    setReminderAutomation((prev) => {
+                      if (!prev) return prev;
+                      const next = new Set(prev.checked);
+                      if (next.has(i)) next.delete(i); else next.add(i);
+                      return { ...prev, checked: next };
+                    });
+                  }}
+                  disabled={!canApply}
+                >
+                  {tokenImg ? (
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    <Image source={tokenImg as any} style={styles.automationToken} />
+                  ) : (
+                    <View style={[styles.automationToken, { backgroundColor: colors.icon + '33', borderRadius: 18 }]} />
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <ThemedText style={[styles.automationReminderText, { color: colors.text }]}>
+                      {item.suggestion.reminderText}
+                    </ThemedText>
+                    <ThemedText style={[styles.automationTarget, { color: canApply ? colors.tint : colors.icon }]}>
+                      {canApply
+                        ? `→ ${item.targetPlayer!.displayName} (${item.targetCharName})`
+                        : `${item.targetCharName} — no player assigned`}
+                    </ThemedText>
+                  </View>
+                  {canApply && (
+                    <Ionicons
+                      name={isChecked ? 'checkbox' : 'square-outline'}
+                      size={22}
+                      color={isChecked ? colors.tint : colors.icon}
+                    />
+                  )}
+                </Pressable>
+              );
+            })}
+
+            <View style={styles.modalButtons}>
+              <Pressable
+                style={[styles.modalBtn, { borderColor: colors.icon }]}
+                onPress={() => setReminderAutomation(null)}
+              >
+                <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Skip</ThemedText>
+              </Pressable>
+              <Pressable
+                style={[styles.modalBtn, { backgroundColor: colors.primary, borderColor: colors.primary },
+                  (reminderAutomation?.checked.size ?? 0) === 0 && styles.startBtnDisabled]}
+                disabled={(reminderAutomation?.checked.size ?? 0) === 0}
+                onPress={async () => {
+                  if (!reminderAutomation) return;
+                  await Promise.all(
+                    Array.from(reminderAutomation.checked).map((i) => {
+                      const item = reminderAutomation.items[i];
+                      if (!item.targetPlayer) return Promise.resolve();
+                      return addPlayerReminder({
+                        sessionId: sessionId as Id<'sessions'>,
+                        targetUserId: item.targetPlayer._id,
+                        text: item.suggestion.reminderText,
+                        characterId: item.suggestion.reminderCharacterId,
+                      });
+                    }),
+                  );
+                  setReminderAutomation(null);
+                }}
+              >
+                <ThemedText style={{ color: '#fff', fontWeight: '700' }}>
+                  Apply {(reminderAutomation?.checked.size ?? 0) > 0
+                    ? `(${reminderAutomation!.checked.size})`
+                    : ''}
+                </ThemedText>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       {/* ── Filler show modal ─────────────────────────────────────── */}
       <Modal visible={fillerShow !== null} animationType="fade" statusBarTranslucent>
         <View style={styles.fillerShowRoot}>
@@ -2863,11 +2998,49 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
+  automationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    width: '100%',
+  },
+  automationToken: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+  },
+  automationReminderText: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  automationTarget: {
+    fontSize: 12,
+    marginTop: 1,
+  },
   ghostVoteUsedLabel: {
     fontSize: 8,
     color: '#6B7280',
     textAlign: 'center',
     maxWidth: WRAP_W,
+  },
+  playerNameOverlay: {
+    position: 'absolute',
+    top: 2,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  playerNameOverlayText: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: '#fff',
+    textShadowColor: 'rgba(0,0,0,0.85)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+    maxWidth: BUBBLE,
+    textAlign: 'center',
   },
   charNameOverlay: {
     position: 'absolute',
@@ -2901,13 +3074,6 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: '700',
     color: '#fff',
-  },
-  playerName: {
-    marginTop: 5,
-    fontSize: 11,
-    fontWeight: '600',
-    textAlign: 'center',
-    maxWidth: WRAP_W,
   },
 
   // Empty seat
@@ -3132,7 +3298,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pointBubbleHL: { borderWidth: 3, borderColor: '#F97316' },
+  pointBubbleHL: { borderWidth: 3, borderColor: '#F97316', backgroundColor: '#F9731666' },
   pointInitial: { color: '#fff', fontSize: 13, fontWeight: '700' },
   pointName: { fontSize: 9, textAlign: 'center', marginTop: 2, maxWidth: POINT_WRAP },
   pointHint: { fontSize: 12, textAlign: 'center' },
@@ -3386,12 +3552,18 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: -1,
   },
   remTokenText: {
-    fontSize: 7,
+    fontSize: 6,
     fontWeight: '800',
     letterSpacing: 0.3,
     textAlign: 'center',
+  },
+  remTokenImg: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
   },
   remPlus: {
     position: 'absolute',

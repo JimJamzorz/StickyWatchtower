@@ -225,7 +225,7 @@ export const advanceToNight = mutation({
     const session = await ctx.db.get(sessionId);
     if (!session || session.status !== "active") throw new Error("Session not active");
     if (session.phase !== "day") throw new Error("Not currently day");
-    await ctx.db.patch(sessionId, { phase: "night", round: (session.round ?? 1) + 1 });
+    await ctx.db.patch(sessionId, { phase: "night", round: (session.round ?? 1) + 1, nominationsOpen: false });
     return null;
   },
 });
