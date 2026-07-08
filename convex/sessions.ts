@@ -755,6 +755,12 @@ export const resetGame = mutation({
       });
     }
 
+    const messages = await ctx.db
+      .query("messages")
+      .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
+      .collect();
+    for (const message of messages) await ctx.db.delete(message._id);
+
     return null;
   },
 });
