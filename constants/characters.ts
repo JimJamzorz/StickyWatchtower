@@ -26,6 +26,8 @@ export type Character = {
   reminders?: string[];
   remindersGlobal?: string[];
   special?: { type: string; name: string; time?: string; value?: Int32; global?: string }[];
+  // Remote token artwork (custom characters); builtins use bundled TOKEN_IMAGES
+  imageUrl?: string;
 };
 
 export const CHARACTERS: Character[] = [

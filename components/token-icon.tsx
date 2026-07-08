@@ -14,22 +14,25 @@ type Props = {
   style?: StyleProp<ViewStyle>;
 };
 
-// Renders the bundled token art when it exists, otherwise a generated
-// team-colored token with the character's initials.
+// Renders the bundled token art when it exists, then custom uploaded artwork
+// (character.imageUrl), otherwise a generated team-colored token with the
+// character's initials.
 export function TokenIcon({ characterId, size, character, dimmed, style }: Props) {
   const { characterMap } = useCharacters();
   const image = TOKEN_IMAGES[characterId];
   const round = { width: size, height: size, borderRadius: size / 2 };
 
-  if (image) {
+  const char = character ?? characterMap.get(characterId);
+  const source = image ?? (char?.imageUrl ? { uri: char.imageUrl } : null);
+
+  if (source) {
     return (
       <View style={[round, { overflow: 'hidden' }, dimmed && { opacity: 0.35 }, style]}>
-        <Image source={image} style={round} />
+        <Image source={source} style={round} />
       </View>
     );
   }
 
-  const char = character ?? characterMap.get(characterId);
   const color = char ? TEAM_COLORS[char.team] : '#888888';
   const initials = (char?.name ?? characterId)
     .replace(/^custom:/, '')

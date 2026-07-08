@@ -1,9 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMutation, useQuery } from 'convex/react';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
   FlatList,
+  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -34,7 +37,8 @@ const TEAMS: { key: CustomCharacterTeam; label: string }[] = [
   { key: 'traveller', label: 'Traveller' },
 ];
 
-type CustomCharacterDoc = Doc<'customCharacters'>;
+// listMine rows are table docs plus the resolved storage URL for the token art
+type CustomCharacterRow = Doc<'customCharacters'> & { imageUrl?: string };
 
 type FormState = {
   name: string;
@@ -45,6 +49,8 @@ type FormState = {
   firstNightReminder: string;
   otherNightReminder: string;
   reminders: string;
+  // Local picker uri for a new image, or the stored imageUrl when editing
+  imageUri: string | null;
 };
 
 const EMPTY_FORM: FormState = {
@@ -56,7 +62,12 @@ const EMPTY_FORM: FormState = {
   firstNightReminder: '',
   otherNightReminder: '',
   reminders: '',
+  imageUri: null,
 };
+
+// Tokens render at 24-120px, so 256px covers 2x displays without uploading
+// multi-megabyte camera photos.
+const MAX_IMAGE_SIZE = 256;
 
 export default function CustomCharactersScreen() {
   const router = useRouter();
@@ -71,6 +82,9 @@ export default function CustomCharactersScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<Id<'customCharacters'> | null>(null);
+  // A newly picked image awaiting upload; existing id is kept unless replaced/removed
+  const [pickedAsset, setPickedAsset] = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const [existingImageStorageId, setExistingImageStorageId] = useState<Id<'_storage'> | null>(null);
 
   const characters = useQuery(
     api.customCharacters.listMine,
@@ -80,6 +94,7 @@ export default function CustomCharactersScreen() {
   const createCharacter = useMutation(api.customCharacters.create);
   const updateCharacter = useMutation(api.customCharacters.update);
   const removeCharacter = useMutation(api.customCharacters.remove);
+  const generateUploadUrl = useMutation(api.customCharacters.generateUploadUrl);
 
   const borderColor = colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0';
   const inputStyle = [
@@ -94,12 +109,14 @@ export default function CustomCharactersScreen() {
   function openCreate() {
     setEditingId(null);
     setForm(EMPTY_FORM);
+    setPickedAsset(null);
+    setExistingImageStorageId(null);
     setAdvancedOpen(false);
     setError(null);
     setFormVisible(true);
   }
 
-  function openEdit(c: CustomCharacterDoc) {
+  function openEdit(c: CustomCharacterRow) {
     setEditingId(c._id);
     setForm({
       name: c.name,
@@ -110,12 +127,68 @@ export default function CustomCharactersScreen() {
       firstNightReminder: c.firstNightReminder ?? '',
       otherNightReminder: c.otherNightReminder ?? '',
       reminders: (c.reminders ?? []).join(', '),
+      imageUri: c.imageUrl ?? null,
     });
+    setPickedAsset(null);
+    setExistingImageStorageId(c.imageStorageId ?? null);
     setAdvancedOpen(
       !!(c.flavor || c.setup || c.firstNightReminder || c.otherNightReminder || c.reminders?.length),
     );
     setError(null);
     setFormVisible(true);
+  }
+
+  async function pickImage() {
+    if (Platform.OS !== 'web') {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setError('Photo library access is needed to pick a token image.');
+        return;
+      }
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 1,
+    });
+    if (result.canceled) return;
+    const asset = result.assets[0];
+    setPickedAsset(asset);
+    setForm((f) => ({ ...f, imageUri: asset.uri }));
+    setError(null);
+  }
+
+  function clearImage() {
+    setPickedAsset(null);
+    setExistingImageStorageId(null);
+    setForm((f) => ({ ...f, imageUri: null }));
+  }
+
+  // Downscale, compress, and upload the picked image; returns its storage id
+  async function uploadTokenImage(asset: ImagePicker.ImagePickerAsset): Promise<Id<'_storage'>> {
+    const context = ImageManipulator.manipulate(asset.uri);
+    if (asset.width > MAX_IMAGE_SIZE || asset.height > MAX_IMAGE_SIZE) {
+      context.resize(
+        asset.width >= asset.height ? { width: MAX_IMAGE_SIZE } : { height: MAX_IMAGE_SIZE },
+      );
+    }
+    const rendered = await context.renderAsync();
+    // PNG keeps transparency; everything else is recompressed as JPEG
+    const isPng = asset.mimeType === 'image/png';
+    const saved = await rendered.saveAsync(
+      isPng ? { format: SaveFormat.PNG } : { format: SaveFormat.JPEG, compress: 0.8 },
+    );
+    const blob = await (await fetch(saved.uri)).blob();
+    const uploadUrl = await generateUploadUrl({});
+    const res = await fetch(uploadUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': isPng ? 'image/png' : 'image/jpeg' },
+      body: blob,
+    });
+    if (!res.ok) throw new Error('Image upload failed');
+    const { storageId } = await res.json();
+    return storageId as Id<'_storage'>;
   }
 
   async function handleSave() {
@@ -131,6 +204,9 @@ export default function CustomCharactersScreen() {
     setSaving(true);
     setError(null);
     try {
+      const imageStorageId = pickedAsset
+        ? await uploadTokenImage(pickedAsset)
+        : (existingImageStorageId ?? undefined);
       const reminders = form.reminders
         .split(',')
         .map((r) => r.trim())
@@ -145,6 +221,7 @@ export default function CustomCharactersScreen() {
         firstNightReminder: form.firstNightReminder.trim() || undefined,
         otherNightReminder: form.otherNightReminder.trim() || undefined,
         reminders: reminders.length > 0 ? reminders : undefined,
+        imageStorageId,
       };
       if (editingId) {
         await updateCharacter({ characterId: editingId, ...fields });
@@ -252,6 +329,42 @@ export default function CustomCharactersScreen() {
               <ThemedText style={styles.modalTitle}>
                 {editingId ? 'Edit Character' : 'New Character'}
               </ThemedText>
+
+              <ThemedText type="defaultSemiBold" style={styles.label}>Token image</ThemedText>
+              <View style={styles.imageRow}>
+                {form.imageUri ? (
+                  <Image source={{ uri: form.imageUri }} style={styles.imagePreview} />
+                ) : (
+                  <TokenIcon
+                    characterId="custom:preview"
+                    character={customToCharacter({
+                      id: 'custom:preview',
+                      name: form.name || '?',
+                      team: form.team,
+                      ability: '',
+                    })}
+                    size={56}
+                  />
+                )}
+                <Pressable
+                  style={[styles.imageBtn, { borderColor: colors.tint }]}
+                  onPress={pickImage}
+                >
+                  <ThemedText style={[styles.imageBtnText, { color: colors.tint }]}>
+                    {form.imageUri ? 'Change' : 'Choose image'}
+                  </ThemedText>
+                </Pressable>
+                {form.imageUri && (
+                  <Pressable
+                    style={[styles.imageBtn, { borderColor: colors.icon }]}
+                    onPress={clearImage}
+                  >
+                    <ThemedText style={[styles.imageBtnText, { color: colors.icon }]}>
+                      Remove
+                    </ThemedText>
+                  </Pressable>
+                )}
+              </View>
 
               <ThemedText type="defaultSemiBold" style={styles.label}>Name</ThemedText>
               <TextInput
@@ -457,6 +570,15 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   multiline: { minHeight: 80, textAlignVertical: 'top' },
+  imageRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  imagePreview: { width: 56, height: 56, borderRadius: 28 },
+  imageBtn: {
+    borderWidth: 1.5,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  imageBtnText: { fontSize: 13, fontWeight: '700' },
   teamRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   teamBtn: {
     borderWidth: 1.5,

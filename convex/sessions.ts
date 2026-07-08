@@ -4,7 +4,13 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { customCharacterFields } from "./schema";
 
 const sessionCustomCharacters = v.optional(
-  v.array(v.object({ id: v.string(), ...customCharacterFields })),
+  v.array(
+    v.object({
+      id: v.string(),
+      imageUrl: v.optional(v.string()),
+      ...customCharacterFields,
+    }),
+  ),
 );
 
 const CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";

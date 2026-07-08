@@ -20,6 +20,7 @@ export type SessionCustomCharacter = {
   firstNightReminder?: string;
   otherNightReminder?: string;
   reminders?: string[];
+  imageUrl?: string;
 };
 
 export function customToCharacter(c: SessionCustomCharacter): Character {
