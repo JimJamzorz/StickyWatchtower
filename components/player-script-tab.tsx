@@ -1,9 +1,9 @@
-import { Image, SectionList, StyleSheet, View } from 'react-native';
+import { SectionList, StyleSheet, View } from 'react-native';
 
+import { useCharacters } from '@/components/character-context';
 import { ThemedText } from '@/components/themed-text';
-import { CHARACTERS } from '@/constants/characters';
+import { TokenIcon } from '@/components/token-icon';
 import { Colors } from '@/constants/theme';
-import TOKEN_IMAGES from '@/constants/token-images';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -41,12 +41,13 @@ type Props = {
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function PlayerScriptTab({ script, scriptName, colors, colorScheme }: Props) {
+  const { characters } = useCharacters();
   const scriptSet = new Set(script);
 
   const sections = TEAM_ORDER
     .map((team) => ({
       title: team,
-      data: CHARACTERS
+      data: characters
         .filter((c) => c.team === team && scriptSet.has(c.id))
         .sort((a, b) => a.name.localeCompare(b.name)),
     }))
@@ -94,7 +95,6 @@ export function PlayerScriptTab({ script, scriptName, colors, colorScheme }: Pro
         );
       }}
       renderItem={({ item }) => {
-        const token = TOKEN_IMAGES[item.id];
         return (
           <View
             style={[
@@ -102,19 +102,7 @@ export function PlayerScriptTab({ script, scriptName, colors, colorScheme }: Pro
               { borderBottomColor: borderColor, backgroundColor: colors.background },
             ]}
           >
-            <View style={styles.tokenWrap}>
-              {token ? (
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                <Image source={token as any} style={styles.tokenImg} />
-              ) : (
-                <View
-                  style={[
-                    styles.tokenPlaceholder,
-                    { backgroundColor: (TEAM_COLOR[item.team] ?? '#888') + '33' },
-                  ]}
-                />
-              )}
-            </View>
+            <TokenIcon characterId={item.id} character={item} size={44} style={{ marginTop: 2 }} />
             <View style={styles.info}>
               <ThemedText style={[styles.charName, { color: colors.text }]}>
                 {item.name}

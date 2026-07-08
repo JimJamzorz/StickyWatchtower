@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useMutation, useQuery } from 'convex/react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Image,
   LayoutAnimation,
@@ -32,7 +32,10 @@ import { ThemedText } from '@/components/themed-text';
 import { TodoTab } from '@/components/todo-tab';
 import type { ReminderSuggestion } from '@/constants/character-automations';
 import { CHARACTER_AUTOMATIONS } from '@/constants/character-automations';
-import { CHARACTER_MAP, CHARACTERS } from '@/constants/characters';
+import { CharacterProvider, useCharacters } from '@/components/character-context';
+import { TokenIcon } from '@/components/token-icon';
+import { CHARACTERS } from '@/constants/characters';
+import { mergeCharacters } from '@/constants/custom-characters';
 import { Colors } from '@/constants/theme';
 import TOKEN_IMAGES from '@/constants/token-images';
 import { api } from '@/convex/_generated/api';
@@ -126,11 +129,11 @@ function FilledSeat({
     transform: [{ scale: scale.value }],
   }));
 
+  const { characterMap } = useCharacters();
   const effectiveCharacter = showCharacter ? player.character : guessCharacter ?? null;
   const isGuess = !showCharacter && !!guessCharacter;
-  const token = effectiveCharacter ? TOKEN_IMAGES[effectiveCharacter] : null;
   const charName = effectiveCharacter
-    ? (CHARACTER_MAP.get(effectiveCharacter)?.name ?? null)
+    ? (characterMap.get(effectiveCharacter)?.name ?? null)
     : null;
 
   return (
@@ -141,8 +144,8 @@ function FilledSeat({
         style={({ pressed }) => ({ alignItems: 'center', opacity: onPress && pressed ? 0.7 : 1 })}
       >
         <View style={styles.bubbleWrap}>
-          {token ? (
-            <Image source={token} style={styles.tokenBubble} />
+          {effectiveCharacter ? (
+            <TokenIcon characterId={effectiveCharacter} size={BUBBLE} />
           ) : (
             <View
               style={[
@@ -178,7 +181,7 @@ function FilledSeat({
               <Ionicons name="close" size={12} color="#fff" />
             </View>
           )}
-          {isGuess && token != null && (
+          {isGuess && (
             <View style={styles.guessBadge}>
               <Text style={styles.guessBadgeText}>?</Text>
             </View>
@@ -351,9 +354,8 @@ function PointCircle({
                 isHL && styles.pointBubbleHL,
               ]}
             >
-              {showCharacters && player?.character && TOKEN_IMAGES[player.character] ? (
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                <Image source={TOKEN_IMAGES[player.character] as any} style={{ width: POINT_BUBBLE, height: POINT_BUBBLE, borderRadius: POINT_BUBBLE_R }} />
+              {showCharacters && player?.character ? (
+                <TokenIcon characterId={player.character} size={POINT_BUBBLE} />
               ) : player ? (
                 <ThemedText style={styles.pointInitial}>
                   {player.displayName[0].toUpperCase()}
@@ -532,9 +534,15 @@ export default function LobbyScreen() {
   );
   const minSeats = Math.max(5, maxOccupied + 1);
 
+  // Builtin characters plus this session's custom characters
+  const { characterMap: charMap } = useMemo(
+    () => mergeCharacters(session?.customCharacters),
+    [session?.customCharacters],
+  );
+
   // Bluff / fabled derived data
   const bluffPool = (session?.script ?? []).filter(id => {
-    const char = CHARACTER_MAP.get(id);
+    const char = charMap.get(id);
     return char && (char.team === 'townsfolk' || char.team === 'outsider') && !(session?.bag ?? []).includes(id);
   });
   const fabledPool = CHARACTERS.filter(c => c.team === 'fabled' || c.team === 'loric');
@@ -834,7 +842,7 @@ export default function LobbyScreen() {
       const targetPlayer = (players ?? []).find(
         (p) => !p.isStoryteller && p.character === targetCharId,
       ) ?? null;
-      const targetCharName = CHARACTER_MAP.get(targetCharId)?.name ?? targetCharId;
+      const targetCharName = charMap.get(targetCharId)?.name ?? targetCharId;
       return { suggestion, targetPlayer, targetCharName };
     });
     const checked = new Set(items.map((_, i) => i).filter((i) => items[i].targetPlayer !== null));
@@ -853,6 +861,7 @@ export default function LobbyScreen() {
   }
 
   return (
+    <CharacterProvider custom={session?.customCharacters}>
     <View style={[styles.root, { backgroundColor: colors.background }]}>
 
       {/* ── Leave button ───────────────────────────────────────────── */}
@@ -1041,7 +1050,7 @@ export default function LobbyScreen() {
                   </Pressable>
                 );
               }
-              const char = CHARACTER_MAP.get(rem.characterId);
+              const char = charMap.get(rem.characterId);
               const color = TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
               const remTokenImage = TOKEN_IMAGES[rem.characterId];
               return (
@@ -1107,12 +1116,7 @@ export default function LobbyScreen() {
                         key={id}
                         onPress={() => setCharacterInfoTarget({ _id: id, displayName: '', isStoryteller: false, character: id })}
                       >
-                        {TOKEN_IMAGES[id] ? (
-                          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                          <Image source={TOKEN_IMAGES[id] as any} style={styles.panelToken} />
-                        ) : (
-                          <View style={[styles.panelToken, { backgroundColor: '#0a7ea4' + '44', borderRadius: 18 }]} />
-                        )}
+                        <TokenIcon characterId={id} size={36} />
                       </Pressable>
                     ))}
                   </View>
@@ -1123,24 +1127,15 @@ export default function LobbyScreen() {
               <View>
                 <ThemedText style={[styles.panelLabel, { color: colors.icon }]}>Fabled</ThemedText>
                 <View style={styles.panelTokenRow}>
-                  {activeFabled.map((id) => {
-                    const char = CHARACTER_MAP.get(id);
-                    const teamColor = TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
-                    return (
-                      <Pressable
-                        key={id}
-                        onPress={() => setCharacterInfoTarget({ _id: id, displayName: '', isStoryteller: false, character: id })}
-                        style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
-                      >
-                        {TOKEN_IMAGES[id] ? (
-                          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                          <Image source={TOKEN_IMAGES[id] as any} style={styles.panelToken} />
-                        ) : (
-                          <View style={[styles.panelToken, { backgroundColor: teamColor + '44', borderRadius: 18 }]} />
-                        )}
-                      </Pressable>
-                    );
-                  })}
+                  {activeFabled.map((id) => (
+                    <Pressable
+                      key={id}
+                      onPress={() => setCharacterInfoTarget({ _id: id, displayName: '', isStoryteller: false, character: id })}
+                      style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+                    >
+                      <TokenIcon characterId={id} size={36} />
+                    </Pressable>
+                  ))}
                 </View>
               </View>
             )}
@@ -1158,6 +1153,7 @@ export default function LobbyScreen() {
               currentScript={session.script ?? []}
               currentScriptName={session.scriptName}
               currentScriptAuthor={session.scriptAuthor}
+              currentCustomCharacters={session.customCharacters}
               colors={colors}
               colorScheme={colorScheme}
             />
@@ -1591,12 +1587,9 @@ export default function LobbyScreen() {
                   <View style={{ flexDirection: 'row', gap: 8, paddingVertical: 4 }}>
                     {messageCharacterIds.map((id) => (
                       <View key={id} style={{ alignItems: 'center', gap: 2 }}>
-                        {TOKEN_IMAGES[id] ? (
-                          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                          <Image source={TOKEN_IMAGES[id] as any} style={styles.msgTokenPreview} />
-                        ) : null}
+                        <TokenIcon characterId={id} size={44} />
                         <ThemedText style={[styles.msgTokenPreviewName, { color: colors.icon }]}>
-                          {CHARACTER_MAP.get(id)?.name ?? id}
+                          {charMap.get(id)?.name ?? id}
                         </ThemedText>
                       </View>
                     ))}
@@ -1659,8 +1652,7 @@ export default function LobbyScreen() {
             <ThemedText style={styles.modalTitle}>Select Tokens</ThemedText>
             <ScrollView showsVerticalScrollIndicator={false} style={{ width: '100%' }}>
               {(session?.script ?? []).map((id) => {
-                const char = CHARACTER_MAP.get(id);
-                const token = TOKEN_IMAGES[id];
+                const char = charMap.get(id);
                 const selected = charPickerTemp.has(id);
                 const teamColor = TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
                 return (
@@ -1678,12 +1670,7 @@ export default function LobbyScreen() {
                       return next;
                     })}
                   >
-                    {token ? (
-                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                      <Image source={token as any} style={styles.charPickerToken} />
-                    ) : (
-                      <View style={[styles.charPickerToken, { backgroundColor: teamColor + '33', borderRadius: 20 }]} />
-                    )}
+                    <TokenIcon characterId={id} character={char} size={40} />
                     <View style={{ flex: 1 }}>
                       <ThemedText style={[styles.charPickerName, { color: colors.text }]}>
                         {char?.name ?? id}
@@ -1727,8 +1714,7 @@ export default function LobbyScreen() {
             </ThemedText>
             <ScrollView showsVerticalScrollIndicator={false} style={{ width: '100%' }}>
               {bluffPool.map((id) => {
-                const char = CHARACTER_MAP.get(id);
-                const token = TOKEN_IMAGES[id];
+                const char = charMap.get(id);
                 const selected = bluffPickerTemp.has(id);
                 const teamColor = TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
                 return (
@@ -1746,12 +1732,7 @@ export default function LobbyScreen() {
                       return next;
                     })}
                   >
-                    {token ? (
-                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                      <Image source={token as any} style={styles.charPickerToken} />
-                    ) : (
-                      <View style={[styles.charPickerToken, { backgroundColor: teamColor + '33', borderRadius: 20 }]} />
-                    )}
+                    <TokenIcon characterId={id} character={char} size={40} />
                     <View style={{ flex: 1 }}>
                       <ThemedText style={[styles.charPickerName, { color: colors.text }]}>{char?.name ?? id}</ThemedText>
                       <ThemedText style={[styles.charPickerTeam, { color: teamColor }]}>{char?.team}</ThemedText>
@@ -1790,7 +1771,6 @@ export default function LobbyScreen() {
             </ThemedText>
             <ScrollView showsVerticalScrollIndicator={false} style={{ width: '100%' }}>
               {fabledPool.filter(c => c.team === fabledPickerFilter).map((char) => {
-                const token = TOKEN_IMAGES[char.id];
                 const selected = fabledPickerTemp.has(char.id);
                 const teamColor = TEAM_COLOR[char.team] ?? colors.tint;
                 return (
@@ -1808,12 +1788,7 @@ export default function LobbyScreen() {
                       return next;
                     })}
                   >
-                    {token ? (
-                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                      <Image source={token as any} style={styles.charPickerToken} />
-                    ) : (
-                      <View style={[styles.charPickerToken, { backgroundColor: teamColor + '33', borderRadius: 20 }]} />
-                    )}
+                    <TokenIcon characterId={char.id} character={char} size={40} />
                     <View style={{ flex: 1 }}>
                       <ThemedText style={[styles.charPickerName, { color: colors.text }]}>{char.name}</ThemedText>
                       <ThemedText style={[styles.charPickerTeam, { color: teamColor }]}>{char.ability}</ThemedText>
@@ -1853,8 +1828,7 @@ export default function LobbyScreen() {
             </ThemedText>
             <ScrollView showsVerticalScrollIndicator={false} style={{ width: '100%' }}>
               {(session?.script ?? []).map((id) => {
-                const char = CHARACTER_MAP.get(id);
-                const token = TOKEN_IMAGES[id];
+                const char = charMap.get(id);
                 const assignedTo = players?.find((p) => !p.isStoryteller && p.character === id && p._id !== selectedPlayer?._id);
                 const isAssignedToMe = selectedPlayer?.character === id;
                 const teamColor = TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
@@ -1873,12 +1847,7 @@ export default function LobbyScreen() {
                       setSelectedPlayer(null);
                     }}
                   >
-                    {token ? (
-                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                      <Image source={token as any} style={styles.charPickerToken} />
-                    ) : (
-                      <View style={[styles.charPickerToken, { backgroundColor: teamColor + '33', borderRadius: 20 }]} />
-                    )}
+                    <TokenIcon characterId={id} character={char} size={40} />
                     <View style={{ flex: 1 }}>
                       <ThemedText style={[styles.charPickerName, { color: colors.text }]}>{char?.name ?? id}</ThemedText>
                       {assignedTo ? (
@@ -1928,8 +1897,7 @@ export default function LobbyScreen() {
             </ThemedText>
             <ScrollView showsVerticalScrollIndicator={false} style={{ width: '100%' }}>
               {(session?.bag ?? []).map((id) => {
-                const char = CHARACTER_MAP.get(id);
-                const token = TOKEN_IMAGES[id];
+                const char = charMap.get(id);
                 const assignedTo = players?.find((p) => !p.isStoryteller && p.character === id && p._id !== selectedPlayer?._id);
                 const isAssignedToMe = selectedPlayer?.character === id;
                 const teamColor = TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
@@ -1950,12 +1918,7 @@ export default function LobbyScreen() {
                       setSelectedPlayer(null);
                     }}
                   >
-                    {token ? (
-                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                      <Image source={token as any} style={styles.charPickerToken} />
-                    ) : (
-                      <View style={[styles.charPickerToken, { backgroundColor: teamColor + '33', borderRadius: 20 }]} />
-                    )}
+                    <TokenIcon characterId={id} character={char} size={40} />
                     <View style={{ flex: 1 }}>
                       <ThemedText style={[styles.charPickerName, { color: colors.text }]}>{char?.name ?? id}</ThemedText>
                       {assignedTo ? (
@@ -2008,18 +1971,16 @@ export default function LobbyScreen() {
             </ThemedText>
             {currentMessage?.type === 'token' && currentMessage.characterId ? (
               <>
-                {TOKEN_IMAGES[currentMessage.characterId] && (
-                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                  <Image
-                    source={TOKEN_IMAGES[currentMessage.characterId] as any}
-                    style={styles.tokenRevealImg}
-                  />
-                )}
+                <TokenIcon
+                  characterId={currentMessage.characterId}
+                  size={110}
+                  style={{ alignSelf: 'center' }}
+                />
                 <ThemedText style={[styles.tokenRevealYouAre, { color: colors.icon }]}>
                   You are the
                 </ThemedText>
                 <ThemedText style={[styles.tokenRevealName, { color: colors.text }]}>
-                  {CHARACTER_MAP.get(currentMessage.characterId)?.name ?? '???'}
+                  {charMap.get(currentMessage.characterId)?.name ?? '???'}
                 </ThemedText>
               </>
             ) : currentMessage?.type === 'point' ? (
@@ -2049,12 +2010,9 @@ export default function LobbyScreen() {
                 <View style={{ flexDirection: 'row', gap: 12, paddingVertical: 4 }}>
                   {(currentMessage?.characterIds ?? []).map((id) => (
                     <View key={id} style={{ alignItems: 'center', gap: 3 }}>
-                      {TOKEN_IMAGES[id] ? (
-                        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                        <Image source={TOKEN_IMAGES[id] as any} style={styles.msgTokenReveal} />
-                      ) : null}
+                      <TokenIcon characterId={id} size={56} />
                       <ThemedText style={[styles.msgTokenRevealName, { color: colors.text }]}>
-                        {CHARACTER_MAP.get(id)?.name ?? id}
+                        {charMap.get(id)?.name ?? id}
                       </ThemedText>
                     </View>
                   ))}
@@ -2365,8 +2323,7 @@ export default function LobbyScreen() {
             </ThemedText>
             <ScrollView showsVerticalScrollIndicator={false} style={{ width: '100%' }}>
               {(session?.script ?? []).map((id) => {
-                const char = CHARACTER_MAP.get(id);
-                const token = TOKEN_IMAGES[id];
+                const char = charMap.get(id);
                 const isSelected = guessPickerTarget ? guesses[guessPickerTarget._id] === id : false;
                 const teamColor = TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
                 return (
@@ -2383,12 +2340,7 @@ export default function LobbyScreen() {
                       setGuessPickerTarget(null);
                     }}
                   >
-                    {token ? (
-                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                      <Image source={token as any} style={styles.charPickerToken} />
-                    ) : (
-                      <View style={[styles.charPickerToken, { backgroundColor: teamColor + '33', borderRadius: 20 }]} />
-                    )}
+                    <TokenIcon characterId={id} character={char} size={40} />
                     <View style={{ flex: 1 }}>
                       <ThemedText style={[styles.charPickerName, { color: colors.text }]}>
                         {char?.name ?? id}
@@ -2535,18 +2487,15 @@ export default function LobbyScreen() {
         <Pressable style={styles.modalOverlay} onPress={() => setCharacterInfoTarget(null)}>
           <Pressable style={[styles.modalBox, { backgroundColor: colors.background }]}>
             {characterInfoTarget?.character && (() => {
-              const char = CHARACTER_MAP.get(characterInfoTarget.character);
-              const token = TOKEN_IMAGES[characterInfoTarget.character];
+              const char = charMap.get(characterInfoTarget.character);
               const teamColor = TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
               return (
                 <>
-                  {token && (
-                    <Image
-                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                      source={token as any}
-                      style={styles.charInfoToken}
-                    />
-                  )}
+                  <TokenIcon
+                    characterId={characterInfoTarget.character}
+                    size={100}
+                    style={{ alignSelf: 'center', marginBottom: 8 }}
+                  />
                   <ThemedText style={[styles.charInfoName, { color: colors.text }]}>
                     {char?.name ?? characterInfoTarget.character}
                   </ThemedText>
@@ -2564,9 +2513,11 @@ export default function LobbyScreen() {
                   <ThemedText style={[styles.charInfoAbility, { color: colors.text }]}>
                     {char?.ability}
                   </ThemedText>
-                  <ThemedText style={[styles.charInfoFlavor, { color: colors.icon }]}>
-                    "{char?.flavor}"
-                  </ThemedText>
+                  {!!char?.flavor && (
+                    <ThemedText style={[styles.charInfoFlavor, { color: colors.icon }]}>
+                      "{char.flavor}"
+                    </ThemedText>
+                  )}
                 </>
               );
             })()}
@@ -2646,7 +2597,7 @@ export default function LobbyScreen() {
             </ThemedText>
             <ScrollView style={{ maxHeight: 400 }} showsVerticalScrollIndicator={false}>
               {(session?.bag ?? session?.script ?? []).flatMap((charId) => {
-                const char = CHARACTER_MAP.get(charId);
+                const char = charMap.get(charId);
                 if (!char) return [];
                 const tokens = [
                   ...(char.reminders ?? []),
@@ -2718,7 +2669,6 @@ export default function LobbyScreen() {
             {reminderAutomation?.items.map((item, i) => {
               const isChecked = reminderAutomation.checked.has(i);
               const canApply = item.targetPlayer !== null;
-              const tokenImg = TOKEN_IMAGES[item.suggestion.reminderCharacterId];
               return (
                 <Pressable
                   key={i}
@@ -2738,12 +2688,7 @@ export default function LobbyScreen() {
                   }}
                   disabled={!canApply}
                 >
-                  {tokenImg ? (
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    <Image source={tokenImg as any} style={styles.automationToken} />
-                  ) : (
-                    <View style={[styles.automationToken, { backgroundColor: colors.icon + '33', borderRadius: 18 }]} />
-                  )}
+                  <TokenIcon characterId={item.suggestion.reminderCharacterId} size={36} />
                   <View style={{ flex: 1 }}>
                     <ThemedText style={[styles.automationReminderText, { color: colors.text }]}>
                       {item.suggestion.reminderText}
@@ -2820,14 +2765,9 @@ export default function LobbyScreen() {
                 <View style={styles.fillerShowTokens}>
                   {fillerShow.characterIds.map((id) => (
                     <View key={id} style={styles.fillerShowTokenItem}>
-                      {TOKEN_IMAGES[id] ? (
-                        <Image
-                          source={TOKEN_IMAGES[id] as any}
-                          style={styles.fillerShowTokenImg}
-                        />
-                      ) : null}
+                      <TokenIcon characterId={id} size={120} />
                       <Text style={styles.fillerShowTokenName}>
-                        {CHARACTER_MAP.get(id)?.name ?? id}
+                        {charMap.get(id)?.name ?? id}
                       </Text>
                     </View>
                   ))}
@@ -2846,14 +2786,9 @@ export default function LobbyScreen() {
               <View style={styles.fillerShowTokens}>
                 {fillerShow.characterIds.map((id) => (
                   <View key={id} style={styles.fillerShowTokenItem}>
-                    {TOKEN_IMAGES[id] ? (
-                      <Image
-                        source={TOKEN_IMAGES[id] as any}
-                        style={styles.fillerShowTokenImg}
-                      />
-                    ) : null}
+                    <TokenIcon characterId={id} size={120} />
                     <Text style={styles.fillerShowTokenName}>
-                      {CHARACTER_MAP.get(id)?.name ?? id}
+                      {charMap.get(id)?.name ?? id}
                     </Text>
                   </View>
                 ))}
@@ -2876,6 +2811,7 @@ export default function LobbyScreen() {
       </Modal>
 
     </View>
+    </CharacterProvider>
   );
 }
 

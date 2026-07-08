@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { Image, Pressable, SectionList, StyleSheet, View } from 'react-native';
+import { Pressable, SectionList, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useMutation } from 'convex/react';
 
 import { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
+import { useCharacters } from '@/components/character-context';
 import { ThemedText } from '@/components/themed-text';
+import { TokenIcon } from '@/components/token-icon';
 import { Colors } from '@/constants/theme';
-import { CHARACTERS, CHARACTER_MAP, type Character } from '@/constants/characters';
-import TOKEN_IMAGES from '@/constants/token-images';
+import { type Character } from '@/constants/characters';
 
 // ─── Bag composition ──────────────────────────────────────────────────────────
 
@@ -78,6 +79,7 @@ export function BagTab({
   colors,
   colorScheme,
 }: BagTabProps) {
+  const { characters, characterMap } = useCharacters();
   const [selected, setSelected] = useState<Set<string>>(() => new Set(currentBag));
   const [bluffsSelected, setBluffsSelected] = useState<Set<string>>(() => new Set(currentBluffs));
   const [outsiderAdj, setOutsiderAdj] = useState(0);
@@ -105,13 +107,13 @@ export function BagTab({
     .map((team) => ({
       title: team,
       required: comp[team],
-      data: CHARACTERS.filter((c) => c.team === team && scriptSet.has(c.id))
+      data: characters.filter((c) => c.team === team && scriptSet.has(c.id))
         .sort((a, b) => a.name.localeCompare(b.name)),
     }))
     .filter((s) => s.data.length > 0);
 
   // Good chars from script not already in the bag — valid bluff pool
-  const bluffPool = CHARACTERS.filter(
+  const bluffPool = characters.filter(
     (c) => (c.team === 'townsfolk' || c.team === 'outsider') && scriptSet.has(c.id) && !selected.has(c.id),
   ).sort((a, b) => a.name.localeCompare(b.name));
 
@@ -131,7 +133,7 @@ export function BagTab({
     setSelected(next);
 
     // Pick 3 random bluffs from remaining good chars not in the new bag
-    const remaining = CHARACTERS.filter(
+    const remaining = characters.filter(
       (c) => (c.team === 'townsfolk' || c.team === 'outsider') && scriptSet.has(c.id) && !next.has(c.id),
     );
     for (let i = remaining.length - 1; i > 0; i--) {
@@ -181,7 +183,7 @@ export function BagTab({
     setSaving(true);
     try {
       const validIds = Array.from(selected).filter((id) => {
-        const char = CHARACTER_MAP.get(id);
+        const char = characterMap.get(id);
         return char && (BAG_TEAMS as readonly string[]).includes(char.team) && scriptSet.has(id);
       });
       await setBag({ sessionId, bag: validIds });
@@ -277,7 +279,6 @@ export function BagTab({
         }}
         renderItem={({ item }) => {
           const isSelected = selected.has(item.id);
-          const token = TOKEN_IMAGES[item.id];
           const team = item.team as BagTeam;
           return (
             <Pressable
@@ -294,13 +295,7 @@ export function BagTab({
               ]}
               onPress={() => toggle(item.id)}
             >
-              <View style={[styles.tokenWrap, !isSelected && styles.tokenDimmed]}>
-                {token ? (
-                  <Image source={token} style={styles.tokenImage} />
-                ) : (
-                  <View style={[styles.tokenPlaceholder, { backgroundColor: TEAM_COLOR[team] + '33' }]} />
-                )}
-              </View>
+              <TokenIcon characterId={item.id} character={item} size={44} dimmed={!isSelected} />
               <View style={styles.charInfo}>
                 <ThemedText style={styles.charName}>{item.name}</ThemedText>
                 <ThemedText style={[styles.charAbility, { color: colors.icon }]} numberOfLines={2}>
@@ -336,7 +331,6 @@ export function BagTab({
 
               {!bluffsCollapsed && bluffPool.map((item) => {
                 const isBluff = bluffsSelected.has(item.id);
-                const token = TOKEN_IMAGES[item.id];
                 return (
                   <Pressable
                     key={item.id}
@@ -353,13 +347,7 @@ export function BagTab({
                     ]}
                     onPress={() => toggleBluff(item.id)}
                   >
-                    <View style={[styles.tokenWrap, !isBluff && styles.tokenDimmed]}>
-                      {token ? (
-                        <Image source={token} style={styles.tokenImage} />
-                      ) : (
-                        <View style={[styles.tokenPlaceholder, { backgroundColor: TEAM_COLOR[item.team] + '33' }]} />
-                      )}
-                    </View>
+                    <TokenIcon characterId={item.id} character={item} size={44} dimmed={!isBluff} />
                     <View style={styles.charInfo}>
                       <ThemedText style={styles.charName}>{item.name}</ThemedText>
                       <ThemedText style={[styles.charAbility, { color: colors.icon }]} numberOfLines={2}>

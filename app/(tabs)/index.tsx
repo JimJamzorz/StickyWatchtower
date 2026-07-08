@@ -197,6 +197,14 @@ export default function HomeScreen() {
                 {loading ? 'Creating…' : 'Be the Storyteller'}
               </ThemedText>
             </Pressable>
+
+            <Pressable
+              style={styles.charactersLink}
+              onPress={() => router.push('/(tabs)/characters')}>
+              <ThemedText style={[styles.charactersLinkText, { color: colors.icon }]}>
+                Custom Characters ›
+              </ThemedText>
+            </Pressable>
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -255,6 +263,8 @@ const styles = StyleSheet.create({
   buttonDisabled: { opacity: 0.35 },
   buttonText: { fontSize: 16, fontWeight: '700' },
   joinButtonText: { color: '#fff' },
+  charactersLink: { alignItems: 'center', paddingVertical: 12, marginTop: 4 },
+  charactersLinkText: { fontSize: 14, fontWeight: '600' },
   orRow: {
     flexDirection: 'row',
     alignItems: 'center',

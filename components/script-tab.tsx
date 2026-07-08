@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   Alert,
-  Image,
   Modal,
   Pressable,
   SectionList,
@@ -10,14 +9,20 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useMutation } from 'convex/react';
+import { useMutation, useQuery } from 'convex/react';
 
 import { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
 import { ThemedText } from '@/components/themed-text';
 import { Colors } from '@/constants/theme';
 import { CHARACTERS, type Character } from '@/constants/characters';
-import TOKEN_IMAGES from '@/constants/token-images';
+import {
+  CUSTOM_ID_PREFIX,
+  customToCharacter,
+  type SessionCustomCharacter,
+} from '@/constants/custom-characters';
+import { TokenIcon } from '@/components/token-icon';
+import { useDeviceId } from '@/hooks/use-device-id';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -33,6 +38,7 @@ const TEAM_LABEL: Record<string, string> = {
   traveller: 'Traveller',
   fabled: 'Fabled',
   loric: 'Loric',
+  custom: 'My Custom Characters',
 };
 
 const TEAM_COLOR: Record<string, string> = {
@@ -43,6 +49,7 @@ const TEAM_COLOR: Record<string, string> = {
   traveller: '#10B981',
   fabled: '#F59E0B',
   loric: '#14B8A6',
+  custom: '#8B5CF6',
 };
 
 const EDITIONS = [
@@ -68,6 +75,7 @@ type ScriptTabProps = {
   currentScript: string[];
   currentScriptName?: string;
   currentScriptAuthor?: string;
+  currentCustomCharacters?: SessionCustomCharacter[];
   colors: typeof Colors.light;
   colorScheme: 'light' | 'dark';
 };
@@ -79,9 +87,16 @@ export function ScriptTab({
   currentScript,
   currentScriptName,
   currentScriptAuthor,
+  currentCustomCharacters,
   colors,
   colorScheme,
 }: ScriptTabProps) {
+  const deviceId = useDeviceId();
+  const myCustoms = useQuery(
+    api.customCharacters.listMine,
+    deviceId ? { deviceId } : 'skip',
+  );
+
   const [selected, setSelected] = useState<Set<string>>(() => new Set(currentScript));
   const [scriptName, setScriptName] = useState(currentScriptName ?? '');
   const [scriptAuthor, setScriptAuthor] = useState(currentScriptAuthor ?? '');
@@ -150,11 +165,35 @@ export function ScriptTab({
   async function handleSave() {
     setSaving(true);
     try {
+      // Definitions for any selected custom characters travel with the script
+      // so other clients in the session can render them. Definitions already
+      // on the session are kept for ids we don't own.
+      const defsById = new Map<string, SessionCustomCharacter>();
+      for (const c of currentCustomCharacters ?? []) defsById.set(c.id, c);
+      for (const c of myCustoms ?? []) {
+        defsById.set(CUSTOM_ID_PREFIX + c._id, {
+          id: CUSTOM_ID_PREFIX + c._id,
+          name: c.name,
+          team: c.team,
+          ability: c.ability,
+          flavor: c.flavor,
+          setup: c.setup,
+          firstNightReminder: c.firstNightReminder,
+          otherNightReminder: c.otherNightReminder,
+          reminders: c.reminders,
+        });
+      }
+      const customCharacters = Array.from(selected)
+        .filter((id) => id.startsWith(CUSTOM_ID_PREFIX))
+        .map((id) => defsById.get(id))
+        .filter((c): c is SessionCustomCharacter => c !== undefined);
+
       await setScript({
         sessionId,
         script: Array.from(selected),
         scriptName: scriptName.trim() || undefined,
         scriptAuthor: scriptAuthor.trim() || undefined,
+        customCharacters,
       });
     } finally {
       setSaving(false);
@@ -164,10 +203,21 @@ export function ScriptTab({
   const sectionBg = colorScheme === 'dark' ? '#1e2123' : '#ebebeb';
   const borderColor = colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0';
 
+  const customSection: SectionData | null =
+    myCustoms && myCustoms.length > 0
+      ? {
+          title: 'custom',
+          data: myCustoms
+            .map((c) => customToCharacter({ ...c, id: CUSTOM_ID_PREFIX + c._id }))
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        }
+      : null;
+  const allSections = customSection ? [customSection, ...SECTIONS] : SECTIONS;
+
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <SectionList
-        sections={SECTIONS.map((s) => ({ ...s, data: collapsed.has(s.title) ? [] : s.data }))}
+        sections={allSections.map((s) => ({ ...s, data: collapsed.has(s.title) ? [] : s.data }))}
         keyExtractor={(item) => item.id}
         stickySectionHeadersEnabled
         ListHeaderComponent={
@@ -221,7 +271,7 @@ export function ScriptTab({
           </View>
         }
         renderSectionHeader={({ section }) => {
-          const fullData = SECTIONS.find((s) => s.title === section.title)?.data ?? [];
+          const fullData = allSections.find((s) => s.title === section.title)?.data ?? [];
           const count = fullData.filter((c) => selected.has(c.id)).length;
           const accent = TEAM_COLOR[section.title] ?? colors.tint;
           const isCollapsed = collapsed.has(section.title);
@@ -248,7 +298,6 @@ export function ScriptTab({
         }}
         renderItem={({ item }) => {
           const isSelected = selected.has(item.id);
-          const token = TOKEN_IMAGES[item.id];
           return (
             <Pressable
               style={({ pressed }) => [
@@ -262,13 +311,7 @@ export function ScriptTab({
               ]}
               onPress={() => toggleChar(item.id)}
             >
-              <View style={[styles.tokenWrap, !isSelected && styles.tokenDimmed]}>
-                {token ? (
-                  <Image source={token} style={styles.tokenImage} />
-                ) : (
-                  <View style={[styles.tokenPlaceholder, { backgroundColor: TEAM_COLOR[item.team] + '33' }]} />
-                )}
-              </View>
+              <TokenIcon characterId={item.id} character={item} size={44} dimmed={!isSelected} />
               <View style={styles.charInfo}>
                 <ThemedText style={styles.charName}>{item.name}</ThemedText>
                 <ThemedText
@@ -403,7 +446,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     flexShrink: 0,
   },
-  tokenImage: { width: 44, height: 44 },
   tokenPlaceholder: { width: 44, height: 44, borderRadius: 22 },
   tokenDimmed: { opacity: 0.35 },
   charInfo: { flex: 1 },

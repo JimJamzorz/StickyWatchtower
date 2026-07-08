@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
+import { useCharacters } from '@/components/character-context';
 import { ThemedText } from '@/components/themed-text';
-import { CHARACTER_MAP, CHARACTERS, NIGHT_MESSAGES, NIGHT_ORDER } from '@/constants/characters';
+import { TokenIcon } from '@/components/token-icon';
+import { NIGHT_MESSAGES, NIGHT_ORDER } from '@/constants/characters';
 import { Colors } from '@/constants/theme';
-import TOKEN_IMAGES from '@/constants/token-images';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -53,6 +54,7 @@ export function TodoTab({
   colors,
   colorScheme,
 }: Props) {
+  const { characters, characterMap } = useCharacters();
   const [clearedIds, setClearedIds] = useState<Set<string>>(new Set());
   const [clearedReminderIds, setClearedReminderIds] = useState<Set<string>>(new Set());
   // Minion wake tracking
@@ -89,11 +91,11 @@ export function TodoTab({
 
   // Minion wake — only on first night
   const demonPlayers = round === 1
-    ? seated.filter((p) => CHARACTER_MAP.get(p.character ?? '')?.team === 'demon')
+    ? seated.filter((p) => characterMap.get(p.character ?? '')?.team === 'demon')
     : [];
   const demonPlayer = demonPlayers[0];
   const minionPlayers = round === 1
-    ? seated.filter((p) => CHARACTER_MAP.get(p.character ?? '')?.team === 'minion')
+    ? seated.filter((p) => characterMap.get(p.character ?? '')?.team === 'minion')
     : [];
   const demonCharId = demonPlayer?.character;
 
@@ -111,7 +113,7 @@ export function TodoTab({
     round === 1 && (visibleMinionRows.length > 0 || showDemonRow);
 
   // Night reminders
-  const reminderItems = CHARACTERS.flatMap((c) => {
+  const reminderItems = characters.flatMap((c) => {
     const reminder = round === 1 ? c.firstNightReminder : c.otherNightReminder;
     if (!reminder) return [];
     const player = seated.find((p) => p.character === c.id);
@@ -153,20 +155,15 @@ export function TodoTab({
           {visibleTokenRows.map((player) => {
             const sent = tokenSentTo.has(player._id);
             const charName = player.character
-              ? (CHARACTER_MAP.get(player.character)?.name ?? null)
+              ? (characterMap.get(player.character)?.name ?? null)
               : null;
-            const token = player.character ? TOKEN_IMAGES[player.character] : null;
-
             return (
               <View key={player._id} style={[styles.row, { borderBottomColor: borderColor }]}>
-                <View style={styles.tokenWrap}>
-                  {token ? (
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    <Image source={token as any} style={styles.tokenImg} />
-                  ) : (
-                    <View style={[styles.tokenPlaceholder, { backgroundColor: colors.icon + '22' }]} />
-                  )}
-                </View>
+                {player.character ? (
+                  <TokenIcon characterId={player.character} size={44} />
+                ) : (
+                  <View style={[styles.tokenPlaceholder, { backgroundColor: colors.icon + '22' }]} />
+                )}
 
                 <View style={styles.info}>
                   <View style={styles.nameRow}>
@@ -230,9 +227,8 @@ export function TodoTab({
           {visibleMinionRows.map((minionPlayer) => {
             const isSentDemon = sentMinionDemon.has(minionPlayer._id);
             const isSentSiblings = sentMinionSiblings.has(minionPlayer._id);
-            const minionToken = minionPlayer.character ? TOKEN_IMAGES[minionPlayer.character] : null;
             const minionCharName = minionPlayer.character
-              ? (CHARACTER_MAP.get(minionPlayer.character)?.name ?? null)
+              ? (characterMap.get(minionPlayer.character)?.name ?? null)
               : null;
             const siblings = minionPlayers.filter((p) => p._id !== minionPlayer._id);
             const siblingSeats = siblings.map((p) => p.seatIndex ?? 0);
@@ -240,9 +236,8 @@ export function TodoTab({
             return (
               <View key={minionPlayer._id} style={[styles.row, styles.rowTop, { borderBottomColor: borderColor }]}>
                 <View style={styles.tokenWrap}>
-                  {minionToken ? (
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    <Image source={minionToken as any} style={styles.tokenImg} />
+                  {minionPlayer.character ? (
+                    <TokenIcon characterId={minionPlayer.character} size={44} />
                   ) : (
                     <View style={[styles.tokenPlaceholder, { backgroundColor: MINION_COLOR + '22' }]} />
                   )}
@@ -327,9 +322,8 @@ export function TodoTab({
           {showDemonRow && (
             <View style={[styles.row, styles.rowTop, { borderBottomColor: borderColor }]}>
               <View style={styles.tokenWrap}>
-                {demonCharId && TOKEN_IMAGES[demonCharId] ? (
-                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                  <Image source={TOKEN_IMAGES[demonCharId] as any} style={styles.tokenImg} />
+                {demonCharId ? (
+                  <TokenIcon characterId={demonCharId} size={44} />
                 ) : (
                   <View style={[styles.tokenPlaceholder, { backgroundColor: '#EF444422' }]} />
                 )}
@@ -382,15 +376,9 @@ export function TodoTab({
                   <View style={styles.demonSubInfo}>
                     <ThemedText style={[styles.demonSubLabel, { color: '#F59E0B' }]}>Bluffs</ThemedText>
                     <View style={styles.miniTokenRow}>
-                      {bluffs.map((id) => {
-                        const tok = TOKEN_IMAGES[id];
-                        return tok ? (
-                          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                          <Image key={id} source={tok as any} style={styles.miniToken} />
-                        ) : (
-                          <View key={id} style={[styles.miniToken, { backgroundColor: '#F59E0B33', borderRadius: 12 }]} />
-                        );
-                      })}
+                      {bluffs.map((id) => (
+                        <TokenIcon key={id} characterId={id} size={24} />
+                      ))}
                       {bluffs.length === 0 && (
                         <ThemedText style={[styles.charName, { color: colors.icon }]}>none set</ThemedText>
                       )}
@@ -439,17 +427,9 @@ export function TodoTab({
             </ThemedText>
           </View>
           {visibleReminders.map(({ characterId, characterName, ability, reminderText, player, nightOrder }) => {
-            const token = TOKEN_IMAGES[characterId];
             return (
               <View key={characterId} style={[styles.row, styles.rowTop, { borderBottomColor: borderColor }]}>
-                <View style={styles.tokenWrap}>
-                  {token ? (
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    <Image source={token as any} style={styles.tokenImg} />
-                  ) : (
-                    <View style={[styles.tokenPlaceholder, { backgroundColor: colors.icon + '22' }]} />
-                  )}
-                </View>
+                <TokenIcon characterId={characterId} size={44} />
 
                 <View style={styles.info}>
                   <View style={styles.nameRow}>

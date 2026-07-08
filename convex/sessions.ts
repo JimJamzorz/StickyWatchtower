@@ -1,6 +1,11 @@
 import { v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
+import { customCharacterFields } from "./schema";
+
+const sessionCustomCharacters = v.optional(
+  v.array(v.object({ id: v.string(), ...customCharacterFields })),
+);
 
 const CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_SEATS = 15;
@@ -201,6 +206,7 @@ export const getSessionById = query({
         text: v.string(),
         characterId: v.string(),
       }))),
+      customCharacters: sessionCustomCharacters,
     }),
     v.null(),
   ),
@@ -396,10 +402,17 @@ export const setScript = mutation({
     script: v.array(v.string()),
     scriptName: v.optional(v.string()),
     scriptAuthor: v.optional(v.string()),
+    customCharacters: sessionCustomCharacters,
   },
   returns: v.null(),
-  handler: async (ctx, { sessionId, script, scriptName, scriptAuthor }) => {
-    await ctx.db.patch(sessionId, { script, scriptName, scriptAuthor });
+  handler: async (ctx, { sessionId, script, scriptName, scriptAuthor, customCharacters }) => {
+    const scriptSet = new Set(script);
+    await ctx.db.patch(sessionId, {
+      script,
+      scriptName,
+      scriptAuthor,
+      customCharacters: customCharacters?.filter((c) => scriptSet.has(c.id)),
+    });
     return null;
   },
 });

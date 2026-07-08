@@ -1,13 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMutation } from 'convex/react';
-import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
 import { ThemedText } from '@/components/themed-text';
-import { CHARACTER_MAP } from '@/constants/characters';
+import { useCharacters } from '@/components/character-context';
+import { TokenIcon } from '@/components/token-icon';
 import { Colors } from '@/constants/theme';
-import TOKEN_IMAGES from '@/constants/token-images';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -54,6 +54,7 @@ function timeAgo(ts: number): string {
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function HistoryTab({ messages, colors, colorScheme }: HistoryTabProps) {
+  const { characterMap } = useCharacters();
   const dismissMessage = useMutation(api.sessions.dismissMessage);
 
   const borderColor = colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0';
@@ -83,9 +84,8 @@ export function HistoryTab({ messages, colors, colorScheme }: HistoryTabProps) {
           key={msg._id}
           style={[styles.row, { borderBottomColor: borderColor }]}
         >
-          {msg.type === 'token' && msg.characterId && TOKEN_IMAGES[msg.characterId] ? (
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            <Image source={TOKEN_IMAGES[msg.characterId] as any} style={styles.historyToken} />
+          {msg.type === 'token' && msg.characterId ? (
+            <TokenIcon characterId={msg.characterId} size={34} />
           ) : (
             <View style={[styles.avatar, { backgroundColor: senderColor }]}>
               <ThemedText style={styles.avatarInitial}>{senderInitial}</ThemedText>
@@ -112,7 +112,7 @@ export function HistoryTab({ messages, colors, colorScheme }: HistoryTabProps) {
               <ThemedText style={[styles.messageText, { color: colors.text }]}>
                 Token revealed:{' '}
                 <ThemedText style={{ fontWeight: '700' }}>
-                  {CHARACTER_MAP.get(msg.characterId)?.name ?? msg.characterId}
+                  {characterMap.get(msg.characterId)?.name ?? msg.characterId}
                 </ThemedText>
               </ThemedText>
             ) : msg.type === 'point' ? (

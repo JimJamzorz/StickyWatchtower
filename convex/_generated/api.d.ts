@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as customCharacters from "../customCharacters.js";
 import type * as sessions from "../sessions.js";
 
 import type {
@@ -17,6 +18,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  customCharacters: typeof customCharacters;
   sessions: typeof sessions;
 }>;
 

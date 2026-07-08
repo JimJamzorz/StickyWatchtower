@@ -1,6 +1,23 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
+export const customCharacterFields = {
+  name: v.string(),
+  team: v.union(
+    v.literal("townsfolk"),
+    v.literal("outsider"),
+    v.literal("minion"),
+    v.literal("demon"),
+    v.literal("traveller"),
+  ),
+  ability: v.string(),
+  flavor: v.optional(v.string()),
+  setup: v.optional(v.boolean()),
+  firstNightReminder: v.optional(v.string()),
+  otherNightReminder: v.optional(v.string()),
+  reminders: v.optional(v.array(v.string())),
+};
+
 export default defineSchema({
   sessions: defineTable({
     code: v.string(),
@@ -24,6 +41,12 @@ export default defineSchema({
       text: v.string(),
       characterId: v.string(),
     }))),
+    // Definitions for custom characters referenced by this session's script,
+    // copied in at setScript time so every client can render them
+    customCharacters: v.optional(v.array(v.object({
+      id: v.string(),
+      ...customCharacterFields,
+    }))),
   }).index("by_code", ["code"]),
 
   messages: defineTable({
@@ -38,6 +61,11 @@ export default defineSchema({
     fromUserId: v.optional(v.id("users")),
   }).index("by_recipient", ["toUserId"])
     .index("by_session", ["sessionId"]),
+
+  customCharacters: defineTable({
+    deviceId: v.string(),
+    ...customCharacterFields,
+  }).index("by_device", ["deviceId"]),
 
   users: defineTable({
     displayName: v.string(),

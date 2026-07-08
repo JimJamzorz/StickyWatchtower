@@ -1,7 +1,17 @@
 import { Int32 } from "react-native/Libraries/Types/CodegenTypes";
 
 export type CharacterTeam = 'townsfolk' | 'outsider' | 'minion' | 'demon' | 'traveller' | 'fabled' | 'loric';
-export type CharacterEdition = 'tb' | 'bmr' | 'snv' | 'carousel' | 'fabled' | 'loric';
+export type CharacterEdition = 'tb' | 'bmr' | 'snv' | 'carousel' | 'fabled' | 'loric' | 'custom';
+
+export const TEAM_COLORS: Record<CharacterTeam, string> = {
+  townsfolk: '#0a7ea4',
+  outsider: '#6366F1',
+  minion: '#F97316',
+  demon: '#EF4444',
+  traveller: '#10B981',
+  fabled: '#F59E0B',
+  loric: '#14B8A6',
+};
 
 export type Character = {
   id: string;
