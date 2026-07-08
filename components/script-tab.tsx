@@ -181,6 +181,7 @@ export function ScriptTab({
           firstNightReminder: c.firstNightReminder,
           otherNightReminder: c.otherNightReminder,
           reminders: c.reminders,
+          imageUrl: c.imageUrl,
         });
       }
       const customCharacters = Array.from(selected)

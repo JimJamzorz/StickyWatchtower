@@ -42,9 +42,12 @@ export default defineSchema({
       characterId: v.string(),
     }))),
     // Definitions for custom characters referenced by this session's script,
-    // copied in at setScript time so every client can render them
+    // copied in at setScript time so every client can render them. imageUrl is
+    // the resolved storage URL so players don't need access to the creator's
+    // storage id.
     customCharacters: v.optional(v.array(v.object({
       id: v.string(),
+      imageUrl: v.optional(v.string()),
       ...customCharacterFields,
     }))),
   }).index("by_code", ["code"]),
@@ -64,6 +67,7 @@ export default defineSchema({
 
   customCharacters: defineTable({
     deviceId: v.string(),
+    imageStorageId: v.optional(v.id("_storage")),
     ...customCharacterFields,
   }).index("by_device", ["deviceId"]),
 
