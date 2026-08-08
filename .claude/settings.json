@@ -1,4 +1,12 @@
 {
+  "permissions": {
+    "allow": [
+      "Read(//Users/jamesweygandt/node_modules/**)",
+      "Bash(lsof -nP -iTCP:19006 -sTCP:LISTEN)",
+      "Bash(ls -la /Users/jamesweygandt/node_modules | head -3; echo \"---\"; test -f /Users/jamesweygandt/package.json && cat /Users/jamesweygandt/package.json | head -20; echo \"---webpack-config present?---\"; ls /Users/jamesweygandt/node_modules | grep -i webpack)",
+      "Read(//Users/jamesweygandt/**)"
+    ]
+  },
   "enabledPlugins": {
     "expo@claude-plugins-official": true
   }

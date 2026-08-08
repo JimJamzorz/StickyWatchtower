@@ -4,7 +4,9 @@ import { useMutation, useQuery } from 'convex/react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Image,
+  KeyboardAvoidingView,
   LayoutAnimation,
   Modal,
   Platform,
@@ -16,6 +18,7 @@ import {
   UIManager,
   Vibration,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -35,6 +38,7 @@ import { CHARACTER_AUTOMATIONS } from '@/constants/character-automations';
 import { CharacterProvider, useCharacters } from '@/components/character-context';
 import { TokenIcon } from '@/components/token-icon';
 import { CHARACTERS } from '@/constants/characters';
+import type { Character } from '@/constants/characters';
 import { mergeCharacters } from '@/constants/custom-characters';
 import { Colors } from '@/constants/theme';
 import TOKEN_IMAGES from '@/constants/token-images';
@@ -75,6 +79,12 @@ const TEAM_COLOR: Record<string, string> = {
   traveller: '#10B981',
   fabled: '#F59E0B',
   loric: '#14B8A6',
+};
+
+// Synthetic reminder tokens not tied to a real character (see reminder picker's General section).
+const GENERAL_REMINDER_COLOR: Record<string, string> = {
+  'general-good': TEAM_COLOR.townsfolk,
+  'general-evil': TEAM_COLOR.demon,
 };
 
 function avatarColor(id: string): string {
@@ -187,8 +197,8 @@ function FilledSeat({
             </View>
           )}
         </View>
-        {showFlags && player.isDead && player.ghostVoteUsed && (
-          <ThemedText style={styles.ghostVoteUsedLabel}>ghost vote used</ThemedText>
+        {showFlags && player.isDead && !player.ghostVoteUsed && (
+          <ThemedText style={styles.ghostVoteAvailableLabel}>ghost vote</ThemedText>
         )}
         {playerNotes && playerNotes.map((note, i) => (
           <ThemedText key={i} numberOfLines={1} style={[styles.seatNote, { color: textColor }]}>
@@ -319,6 +329,7 @@ function PointCircle({
   onToggle,
   colors,
   showCharacters = false,
+  selfSeat,
 }: {
   players: PlayerRecord[];
   seatCount: number;
@@ -326,8 +337,11 @@ function PointCircle({
   onToggle?: (i: number) => void;
   colors: typeof Colors.light;
   showCharacters?: boolean;
+  selfSeat?: number;
 }) {
-  const size = POINT_CIRCLE_SIZE;
+  const { width: winWidth } = useWindowDimensions();
+  // Grow the circle on larger screens (iPads) so seats have more breathing room.
+  const size = Math.min(Math.max(winWidth * 0.62, POINT_CIRCLE_SIZE), 560);
   const cx = size / 2;
   const cy = size / 2;
   const radius = size * 0.36;
@@ -340,6 +354,7 @@ function PointCircle({
         const top = cy + radius * Math.sin(angle) - POINT_BUBBLE_R;
         const player = players.find((p) => p.seatIndex === i);
         const isHL = highlighted.has(i);
+        const isSelf = i === selfSeat;
         return (
           <Pressable
             key={i}
@@ -352,6 +367,7 @@ function PointCircle({
                 styles.pointBubble,
                 { backgroundColor: player ? avatarColor(player._id) : colors.icon + '22' },
                 isHL && styles.pointBubbleHL,
+                isSelf && styles.pointBubbleSelf,
               ]}
             >
               {showCharacters && player?.character ? (
@@ -364,9 +380,9 @@ function PointCircle({
             </View>
             <ThemedText
               numberOfLines={1}
-              style={[styles.pointName, { color: isHL ? '#F97316' : colors.text }]}
+              style={[styles.pointName, { color: isHL ? '#F97316' : isSelf ? '#3B82F6' : colors.text }]}
             >
-              {player?.displayName ?? ''}
+              {player?.displayName ?? ''}{isSelf ? ' (You)' : ''}
             </ThemedText>
           </Pressable>
         );
@@ -420,6 +436,7 @@ export default function LobbyScreen() {
     text: string;
     characterIds?: string[];
     seatNumbers?: number[];
+    recipientSeat?: number;
   } | null>(null);
   const [playerPointVisible, setPlayerPointVisible] = useState(false);
   const [playerPointSeats, setPlayerPointSeats] = useState<Set<number>>(new Set());
@@ -593,11 +610,15 @@ export default function LobbyScreen() {
 
   async function handleClaimSeat(seatIndex: number) {
     if (!userId || isSeated) return;
-    await claimSeat({
-      sessionId: sessionId as Id<'sessions'>,
-      userId: userId as Id<'users'>,
-      seatIndex,
-    });
+    try {
+      await claimSeat({
+        sessionId: sessionId as Id<'sessions'>,
+        userId: userId as Id<'users'>,
+        seatIndex,
+      });
+    } catch {
+      Alert.alert('Seat taken', 'That seat was just taken by someone else — pick another.');
+    }
   }
 
   // Navigate home if kicked
@@ -825,6 +846,7 @@ export default function LobbyScreen() {
         text,
         characterIds: charIds,
         seatNumbers: messageIncludePoint ? Array.from(messagePointSeats) : undefined,
+        recipientSeat: recipientFull?.seatIndex,
       });
     }
 
@@ -849,13 +871,83 @@ export default function LobbyScreen() {
     setReminderAutomation({ recipientName, items, checked });
   }
 
+  function renderReminderGroup(charId: string, char: Character, tokens: string[]) {
+    const color = TEAM_COLOR[char.team] ?? colors.tint;
+    return (
+      <View key={charId} style={styles.remPickerGroup}>
+        <View style={styles.remPickerGroupHeader}>
+          <View style={[styles.remPickerDot, { backgroundColor: color }]} />
+          <ThemedText style={[styles.remPickerCharName, { color }]}>
+            {char.name}
+          </ThemedText>
+        </View>
+        {tokens.map((text, i) => (
+          <Pressable
+            key={`${text}-${i}`}
+            style={({ pressed }) => [
+              styles.remPickerRow,
+              { borderColor: colorScheme === 'dark' ? '#2a2d30' : '#e8e8e8', opacity: pressed ? 0.6 : 1 },
+            ]}
+            onPress={() => {
+              if (!reminderPickerTarget) return;
+              addPlayerReminder({
+                sessionId: sessionId as Id<'sessions'>,
+                targetUserId: reminderPickerTarget._id,
+                text,
+                characterId: charId,
+              });
+              setReminderPickerTarget(null);
+            }}
+          >
+            <View style={[styles.remPickerSwatch, { backgroundColor: color + '30', borderColor: color }]}>
+              <ThemedText style={[styles.remPickerSwatchText, { color }]}>
+                {text.slice(0, 3).toUpperCase()}
+              </ThemedText>
+            </View>
+            <ThemedText style={[styles.remPickerText, { color: colors.text }]}>
+              {text}
+            </ThemedText>
+          </Pressable>
+        ))}
+      </View>
+    );
+  }
+
+  function handleReplayMessage(msg: {
+    toUserId: string;
+    text: string;
+    type?: 'text' | 'token' | 'point';
+    characterId?: string;
+    characterIds?: string[];
+    seatNumbers?: number[];
+    playerName: string;
+  }) {
+    const recipient = players?.find((p) => p._id === msg.toUserId);
+    setFillerShow({
+      playerName: msg.playerName,
+      text: msg.text,
+      characterIds: msg.type === 'token'
+        ? (msg.characterId ? [msg.characterId] : undefined)
+        : msg.characterIds,
+      seatNumbers: msg.type === 'point' ? msg.seatNumbers : undefined,
+      recipientSeat: recipient?.seatIndex,
+    });
+  }
+
   async function handleAddFiller() {
     if (fillerSeat === null || !fillerName.trim()) return;
-    await addSeatFiller({
-      sessionId: sessionId as Id<'sessions'>,
-      displayName: fillerName.trim(),
-      seatIndex: fillerSeat,
-    });
+    try {
+      await addSeatFiller({
+        sessionId: sessionId as Id<'sessions'>,
+        displayName: fillerName.trim(),
+        seatIndex: fillerSeat,
+      });
+    } catch {
+      Alert.alert('Seat taken', 'That seat was just taken by someone else — pick another.');
+      setFillerSeat(null);
+      setFillerName('');
+      return;
+    }
     setFillerSeat(null);
     setFillerName('');
   }
@@ -1051,7 +1143,7 @@ export default function LobbyScreen() {
                 );
               }
               const char = charMap.get(rem.characterId);
-              const color = TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
+              const color = GENERAL_REMINDER_COLOR[rem.characterId] ?? TEAM_COLOR[char?.team ?? ''] ?? colors.tint;
               const remTokenImage = TOKEN_IMAGES[rem.characterId];
               return (
                 <Pressable
@@ -1099,7 +1191,7 @@ export default function LobbyScreen() {
         )}
 
         {/* ── Bottom-left panel: bluffs (ST only) + fabled/loric ── */}
-        {isGameActive && activeTab === 'circle' && (
+        {isGameActive && (
           <View style={styles.bottomLeftPanel}>
             {isStoryteller && (
               <Pressable
@@ -1191,6 +1283,7 @@ export default function LobbyScreen() {
           messages={sessionMessages ?? []}
           colors={colors}
           colorScheme={colorScheme}
+          onReplay={handleReplayMessage}
         />
       </View>
 
@@ -1227,7 +1320,7 @@ export default function LobbyScreen() {
             });
             const recipient = players?.find((p) => p._id === playerId);
             if (recipient && !recipient.deviceId && !recipient.isStoryteller) {
-              setFillerShow({ playerName: recipient.displayName, text, seatNumbers });
+              setFillerShow({ playerName: recipient.displayName, text, seatNumbers, recipientSeat: recipient.seatIndex });
             }
           }}
           onMessage={(player, defaultMessage) => { setMessagingPlayer(player as PlayerRecord); setMessageText(defaultMessage ?? ''); }}
@@ -1396,7 +1489,7 @@ export default function LobbyScreen() {
       )}
 
       {/* ── Player action sheet (storyteller) ─────────────────────── */}
-      <Modal visible={selectedPlayer !== null} transparent animationType="fade">
+      <Modal visible={selectedPlayer !== null && !preAssignPickerVisible && !midGameCharPickerVisible} transparent animationType="fade">
         <Pressable style={styles.modalOverlay} onPress={() => setSelectedPlayer(null)}>
           <View style={[styles.actionSheet, { backgroundColor: colors.background }]}>
             <ThemedText style={[styles.actionSheetName, { color: colors.text }]}>
@@ -1532,8 +1625,11 @@ export default function LobbyScreen() {
       </Modal>
 
       {/* ── Message compose modal (storyteller) ────────────────────── */}
-      <Modal visible={messagingPlayer !== null} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
+      <Modal visible={messagingPlayer !== null && !charPickerVisible} transparent animationType="fade">
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <ScrollView
             style={{ width: '100%' }}
             contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 32 }}
@@ -1556,6 +1652,26 @@ export default function LobbyScreen() {
                 autoFocus
                 textAlignVertical="top"
               />
+
+              {/* Quick-fill wake / sleep */}
+              {isGameActive && isStoryteller && (
+                <View style={styles.msgOptionsRow}>
+                  <Pressable
+                    style={[styles.msgOptionBtn, { borderColor: colors.icon }]}
+                    onPress={() => setMessageText('Wake up')}
+                  >
+                    <Ionicons name="sunny-outline" size={14} color={colors.text} />
+                    <ThemedText style={[styles.msgOptionText, { color: colors.text }]}>Wake Up</ThemedText>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.msgOptionBtn, { borderColor: colors.icon }]}
+                    onPress={() => setMessageText('Go to sleep')}
+                  >
+                    <Ionicons name="moon-outline" size={14} color={colors.text} />
+                    <ThemedText style={[styles.msgOptionText, { color: colors.text }]}>Go to Sleep</ThemedText>
+                  </Pressable>
+                </View>
+              )}
 
               {/* Option toggles */}
               {isGameActive && isStoryteller && (
@@ -1615,6 +1731,25 @@ export default function LobbyScreen() {
                     colors={colors}
                     showCharacters
                   />
+                  {messagePointSeats.size > 0 && (
+                    <Pressable
+                      style={[styles.msgOptionBtn, { borderColor: colors.icon, alignSelf: 'center' }]}
+                      onPress={() => {
+                        const names = Array.from(messagePointSeats)
+                          .sort((a, b) => a - b)
+                          .map((i) => circlePlayers.find((p) => p.seatIndex === i)?.displayName)
+                          .filter((n): n is string => !!n)
+                          .join(' / ');
+                        if (!names) return;
+                        setMessageText((prev) => (prev.trim() ? `${prev.trim()} ${names}` : names));
+                      }}
+                    >
+                      <Ionicons name="text-outline" size={14} color={colors.text} />
+                      <ThemedText style={[styles.msgOptionText, { color: colors.text }]}>
+                        Insert Name{messagePointSeats.size > 1 ? 's' : ''}
+                      </ThemedText>
+                    </Pressable>
+                  )}
                 </>
               )}
 
@@ -1642,7 +1777,7 @@ export default function LobbyScreen() {
               </View>
             </View>
           </ScrollView>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* ── Character picker modal ────────────────────────────────── */}
@@ -1958,7 +2093,10 @@ export default function LobbyScreen() {
 
       {/* ── Incoming message modal ─────────────────────────────────── */}
       <Modal visible={currentMessage !== null} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={[styles.modalBox, { backgroundColor: colors.background }]}>
             <ThemedText style={[styles.messageFrom, { color: colors.icon }]}>
               {currentMessage?.fromPlayerName
@@ -1996,6 +2134,7 @@ export default function LobbyScreen() {
                   highlighted={new Set(currentMessage.seatNumbers ?? [])}
                   colors={colors}
                   showCharacters={isStoryteller}
+                  selfSeat={myPlayer?.seatIndex}
                 />
               </>
             ) : (
@@ -2108,7 +2247,7 @@ export default function LobbyScreen() {
               </View>
             )}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* ── Player point-picker modal ──────────────────────────────── */}
@@ -2596,28 +2735,90 @@ export default function LobbyScreen() {
               Add Reminder — {reminderPickerTarget?.displayName}
             </ThemedText>
             <ScrollView style={{ maxHeight: 400 }} showsVerticalScrollIndicator={false}>
-              {(session?.bag ?? session?.script ?? []).flatMap((charId) => {
-                const char = charMap.get(charId);
-                if (!char) return [];
-                const tokens = [
-                  ...(char.reminders ?? []),
-                  ...(char.remindersGlobal ?? []),
-                ];
-                if (tokens.length === 0) return [];
-                return [{ charId, char, tokens }];
-              }).map(({ charId, char, tokens }) => {
-                const color = TEAM_COLOR[char.team] ?? colors.tint;
+              {(() => {
+                const demonChars = (session?.bag ?? session?.script ?? [])
+                  .map((id) => charMap.get(id))
+                  .filter((c): c is NonNullable<typeof c> =>
+                    !!c && c.team === 'demon' && (c.reminders ?? []).includes('Dead'));
+                if (demonChars.length === 0) return null;
+                const color = TEAM_COLOR['demon'] ?? colors.tint;
                 return (
-                  <View key={charId} style={styles.remPickerGroup}>
+                  <View key="pinned-demon" style={styles.remPickerGroup}>
                     <View style={styles.remPickerGroupHeader}>
                       <View style={[styles.remPickerDot, { backgroundColor: color }]} />
                       <ThemedText style={[styles.remPickerCharName, { color }]}>
-                        {char.name}
+                        Demon
                       </ThemedText>
                     </View>
-                    {tokens.map((text) => (
+                    {demonChars.map((demonChar) => (
                       <Pressable
-                        key={text}
+                        key={demonChar.id}
+                        style={({ pressed }) => [
+                          styles.remPickerRow,
+                          { borderColor: colorScheme === 'dark' ? '#2a2d30' : '#e8e8e8', opacity: pressed ? 0.6 : 1 },
+                        ]}
+                        onPress={() => {
+                          if (!reminderPickerTarget) return;
+                          addPlayerReminder({
+                            sessionId: sessionId as Id<'sessions'>,
+                            targetUserId: reminderPickerTarget._id,
+                            text: 'Dead',
+                            characterId: demonChar.id,
+                          });
+                          setReminderPickerTarget(null);
+                        }}
+                      >
+                        <View style={[styles.remPickerSwatch, { backgroundColor: color + '30', borderColor: color }]}>
+                          <ThemedText style={[styles.remPickerSwatchText, { color }]}>
+                            DEA
+                          </ThemedText>
+                        </View>
+                        <ThemedText style={[styles.remPickerText, { color: colors.text }]}>
+                          {demonChars.length > 1 ? `Dead — ${demonChar.name}` : 'Dead'}
+                        </ThemedText>
+                      </Pressable>
+                    ))}
+                  </View>
+                );
+              })()}
+              {(() => {
+                const minionGroups = (session?.bag ?? session?.script ?? []).flatMap((charId) => {
+                  const char = charMap.get(charId);
+                  if (!char || char.team !== 'minion') return [];
+                  const tokens = [
+                    ...(char.reminders ?? []),
+                    ...(char.remindersGlobal ?? []),
+                  ];
+                  if (tokens.length === 0) return [];
+                  return [{ charId, char, tokens }];
+                });
+                if (minionGroups.length === 0) return null;
+                return (
+                  <View key="pinned-minions">
+                    {minionGroups.map(({ charId, char, tokens }) => renderReminderGroup(charId, char, tokens))}
+                  </View>
+                );
+              })()}
+              {(() => {
+                const char = charMap.get('drunk');
+                if (!char) return null;
+                const drunkColor = TEAM_COLOR[char.team] ?? colors.tint;
+                const generalTokens: { text: string; characterId: string; swatch: string; color: string }[] = [
+                  { text: 'Drunk', characterId: 'drunk', swatch: 'DRU', color: drunkColor },
+                  { text: 'Good', characterId: 'general-good', swatch: 'GD', color: GENERAL_REMINDER_COLOR['general-good'] },
+                  { text: 'Evil', characterId: 'general-evil', swatch: 'EV', color: GENERAL_REMINDER_COLOR['general-evil'] },
+                ];
+                return (
+                  <View key="general" style={styles.remPickerGroup}>
+                    <View style={styles.remPickerGroupHeader}>
+                      <View style={[styles.remPickerDot, { backgroundColor: colors.tint }]} />
+                      <ThemedText style={[styles.remPickerCharName, { color: colors.tint }]}>
+                        General
+                      </ThemedText>
+                    </View>
+                    {generalTokens.map(({ text, characterId, swatch, color }) => (
+                      <Pressable
+                        key={characterId}
                         style={({ pressed }) => [
                           styles.remPickerRow,
                           { borderColor: colorScheme === 'dark' ? '#2a2d30' : '#e8e8e8', opacity: pressed ? 0.6 : 1 },
@@ -2628,14 +2829,14 @@ export default function LobbyScreen() {
                             sessionId: sessionId as Id<'sessions'>,
                             targetUserId: reminderPickerTarget._id,
                             text,
-                            characterId: charId,
+                            characterId,
                           });
                           setReminderPickerTarget(null);
                         }}
                       >
                         <View style={[styles.remPickerSwatch, { backgroundColor: color + '30', borderColor: color }]}>
                           <ThemedText style={[styles.remPickerSwatchText, { color }]}>
-                            {text.slice(0, 3).toUpperCase()}
+                            {swatch}
                           </ThemedText>
                         </View>
                         <ThemedText style={[styles.remPickerText, { color: colors.text }]}>
@@ -2645,7 +2846,17 @@ export default function LobbyScreen() {
                     ))}
                   </View>
                 );
-              })}
+              })()}
+              {(session?.bag ?? session?.script ?? []).flatMap((charId) => {
+                const char = charMap.get(charId);
+                if (!char || char.team === 'minion') return [];
+                const tokens = [
+                  ...(char.reminders ?? []),
+                  ...(char.remindersGlobal ?? []),
+                ];
+                if (tokens.length === 0) return [];
+                return [{ charId, char, tokens }];
+              }).map(({ charId, char, tokens }) => renderReminderGroup(charId, char, tokens))}
             </ScrollView>
             <Pressable
               style={[styles.modalBtn, { borderColor: colors.icon, marginTop: 12 }]}
@@ -2779,6 +2990,7 @@ export default function LobbyScreen() {
                 highlighted={new Set(fillerShow.seatNumbers)}
                 colors={Colors.dark}
                 showCharacters={false}
+                selfSeat={fillerShow.recipientSeat}
               />
             </>
           ) : fillerShow?.characterIds?.length ? (
@@ -2970,7 +3182,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 1,
   },
-  ghostVoteUsedLabel: {
+  ghostVoteAvailableLabel: {
     fontSize: 8,
     color: '#6B7280',
     textAlign: 'center',
@@ -3250,6 +3462,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pointBubbleHL: { borderWidth: 3, borderColor: '#F97316', backgroundColor: '#F9731666' },
+  pointBubbleSelf: { borderWidth: 3, borderColor: '#3B82F6' },
   pointInitial: { color: '#fff', fontSize: 13, fontWeight: '700' },
   pointName: { fontSize: 9, textAlign: 'center', marginTop: 2, maxWidth: POINT_WRAP },
   pointHint: { fontSize: 12, textAlign: 'center' },

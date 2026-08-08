@@ -1279,7 +1279,7 @@ export const CHARACTERS: Character[] = [
     flavor: "You have shown me the secrets of the Council of the Purple Flame. We have lain together in fire and in lust and in beastly commune, and I am forever your servant. But tonight, my dear, I am your master.",
     setup: false,
     otherNightReminder: "If the Scarlet Woman became the Demon today, show them the *YOU ARE* token, then the Demon token.",
-    reminders: ["Is The Demon"],
+    reminders: ["Was The Demon", "Was the Scarlet Woman"],
   },
   {
     id: "vizier",

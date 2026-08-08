@@ -19,6 +19,7 @@ type Message = {
   acknowledged?: boolean;
   type?: 'text' | 'token' | 'point';
   characterId?: string;
+  characterIds?: string[];
   seatNumbers?: number[];
   fromUserId?: string;
   fromPlayerName?: string;
@@ -29,6 +30,7 @@ type HistoryTabProps = {
   messages: Message[];
   colors: typeof Colors.light;
   colorScheme: 'light' | 'dark';
+  onReplay?: (msg: Message) => void;
 };
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -53,7 +55,7 @@ function timeAgo(ts: number): string {
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export function HistoryTab({ messages, colors, colorScheme }: HistoryTabProps) {
+export function HistoryTab({ messages, colors, colorScheme, onReplay }: HistoryTabProps) {
   const { characterMap } = useCharacters();
   const dismissMessage = useMutation(api.sessions.dismissMessage);
 
@@ -80,9 +82,14 @@ export function HistoryTab({ messages, colors, colorScheme }: HistoryTabProps) {
         const senderColor = msg.fromUserId ? avatarColor(msg.fromUserId) : '#0a7ea4';
 
         return (
-        <View
+        <Pressable
           key={msg._id}
-          style={[styles.row, { borderBottomColor: borderColor }]}
+          style={({ pressed }) => [
+            styles.row,
+            { borderBottomColor: borderColor },
+            onReplay && pressed && { opacity: 0.6 },
+          ]}
+          onPress={onReplay ? () => onReplay(msg) : undefined}
         >
           {msg.type === 'token' && msg.characterId ? (
             <TokenIcon characterId={msg.characterId} size={34} />
@@ -148,6 +155,15 @@ export function HistoryTab({ messages, colors, colorScheme }: HistoryTabProps) {
             </View>
           </View>
 
+          {!!onReplay && (
+            <Ionicons
+              name="tablet-portrait-outline"
+              size={15}
+              color={colors.icon}
+              style={styles.replayHint}
+            />
+          )}
+
           <Pressable
             style={({ pressed }) => [styles.deleteBtn, { opacity: pressed ? 0.5 : 1 }]}
             onPress={() => dismissMessage({ messageId: msg._id })}
@@ -155,7 +171,7 @@ export function HistoryTab({ messages, colors, colorScheme }: HistoryTabProps) {
           >
             <Ionicons name="trash-outline" size={16} color={colors.icon} />
           </Pressable>
-        </View>
+        </Pressable>
         );
       })}
     </ScrollView>
@@ -254,6 +270,10 @@ const styles = StyleSheet.create({
   },
   deleteBtn: {
     paddingTop: 2,
+    flexShrink: 0,
+  },
+  replayHint: {
+    marginTop: 2,
     flexShrink: 0,
   },
 });

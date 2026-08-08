@@ -16,6 +16,7 @@ type Player = {
   seatIndex?: number;
   character?: string;
   isDead?: boolean;
+  deviceId?: string;
 };
 
 type SentMessage = {
@@ -88,6 +89,10 @@ export function TodoTab({
     .sort((a, b) => (a.seatIndex ?? 0) - (b.seatIndex ?? 0));
 
   const visibleTokenRows = round === 1 ? seated.filter((p) => !clearedIds.has(p._id)) : [];
+  // Fillers have no device — they're shown the token on the storyteller's screen instead of sent.
+  const pendingRealSends = visibleTokenRows.filter(
+    (p) => !!p.deviceId && !!p.character && !tokenSentTo.has(p._id),
+  );
 
   // Minion wake — only on first night
   const demonPlayers = round === 1
@@ -151,6 +156,26 @@ export function TodoTab({
         <>
           <View style={[styles.sectionHeader, { backgroundColor: sectionBg }]}>
             <ThemedText style={[styles.sectionTitle, { color: colors.icon }]}>SEND TOKENS</ThemedText>
+            <View style={styles.sectionHeaderActions}>
+              {pendingRealSends.length > 0 && (
+                <Pressable
+                  style={({ pressed }) => [{ opacity: pressed ? 0.6 : 1 }]}
+                  onPress={() => {
+                    for (const p of pendingRealSends) onSendToken(p._id, p.character!);
+                  }}
+                >
+                  <ThemedText style={[styles.clearAllText, { color: colors.tint }]}>
+                    Send All ({pendingRealSends.length})
+                  </ThemedText>
+                </Pressable>
+              )}
+              <Pressable
+                style={({ pressed }) => [{ opacity: pressed ? 0.6 : 1 }]}
+                onPress={() => setClearedIds((prev) => new Set([...prev, ...visibleTokenRows.map((p) => p._id)]))}
+              >
+                <ThemedText style={[styles.clearAllText, { color: colors.icon }]}>Clear All</ThemedText>
+              </Pressable>
+            </View>
           </View>
           {visibleTokenRows.map((player) => {
             const sent = tokenSentTo.has(player._id);
@@ -183,9 +208,15 @@ export function TodoTab({
 
                 <View style={styles.actions}>
                   {sent ? (
-                    <View style={[styles.sentBadge, { borderColor: '#10B981' }]}>
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.sentBadge,
+                        { borderColor: '#10B981', opacity: pressed ? 0.6 : 1 },
+                      ]}
+                      onPress={() => player.character && onSendToken(player._id, player.character)}
+                    >
                       <ThemedText style={styles.sentText}>Sent ✓</ThemedText>
-                    </View>
+                    </Pressable>
                   ) : (
                     <Pressable
                       style={({ pressed }) => [
@@ -221,6 +252,15 @@ export function TodoTab({
         <>
           <View style={[styles.sectionHeader, { backgroundColor: sectionBg }]}>
             <ThemedText style={[styles.sectionTitle, { color: MINION_COLOR }]}>MINION WAKE</ThemedText>
+            <Pressable
+              style={({ pressed }) => [{ opacity: pressed ? 0.6 : 1 }]}
+              onPress={() => {
+                setClearedMinionWake((prev) => new Set([...prev, ...visibleMinionRows.map((p) => p._id)]));
+                if (showDemonRow) setClearedDemonWake(true);
+              }}
+            >
+              <ThemedText style={[styles.clearAllText, { color: colors.icon }]}>Clear All</ThemedText>
+            </Pressable>
           </View>
 
           {/* One row per minion: tell them who the demon is (player name + seat, no character type) */}
@@ -262,9 +302,20 @@ export function TodoTab({
                 </View>
                 <View style={styles.actionsCol}>
                   {isSentDemon ? (
-                    <View style={[styles.sentBadge, { borderColor: '#10B981' }]}>
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.sentBadge,
+                        { borderColor: '#10B981', opacity: pressed ? 0.6 : 1 },
+                      ]}
+                      onPress={() => {
+                        const text = demonPlayers.length === 1
+                          ? `${demonNames} is the Demon`
+                          : `${demonNames} are the Demons`;
+                        onSendPoint(minionPlayer._id, demonSeatNumbers, text);
+                      }}
+                    >
                       <ThemedText style={styles.sentText}>Demon ✓</ThemedText>
-                    </View>
+                    </Pressable>
                   ) : (
                     <Pressable
                       style={({ pressed }) => [
@@ -286,9 +337,20 @@ export function TodoTab({
                   )}
                   {siblings.length > 0 && (
                     isSentSiblings ? (
-                      <View style={[styles.sentBadge, { borderColor: '#10B981' }]}>
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.sentBadge,
+                          { borderColor: '#10B981', opacity: pressed ? 0.6 : 1 },
+                        ]}
+                        onPress={() => {
+                          const text = siblings.length === 1
+                            ? `${siblingNames} is your fellow Minion`
+                            : `${siblingNames} are your fellow Minions`;
+                          onSendPoint(minionPlayer._id, siblingSeats, text);
+                        }}
+                      >
                         <ThemedText style={styles.sentText}>Minions ✓</ThemedText>
-                      </View>
+                      </Pressable>
                     ) : (
                       <Pressable
                         style={({ pressed }) => [
@@ -347,9 +409,20 @@ export function TodoTab({
                     )}
                   </View>
                   {sentDemonMinions ? (
-                    <View style={[styles.sentBadge, { borderColor: '#10B981' }]}>
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.sentBadge,
+                        { borderColor: '#10B981', opacity: pressed ? 0.6 : 1 },
+                      ]}
+                      onPress={() => {
+                        const text = minionPlayers.length === 1
+                          ? `${minionNames} is your Minion`
+                          : `${minionNames} are your Minions`;
+                        onSendPoint(demonPlayer!._id, minionSeatNumbers, text);
+                      }}
+                    >
                       <ThemedText style={styles.sentText}>Sent ✓</ThemedText>
-                    </View>
+                    </Pressable>
                   ) : (
                     <Pressable
                       style={({ pressed }) => [
@@ -385,9 +458,15 @@ export function TodoTab({
                     </View>
                   </View>
                   {sentDemonBluffs ? (
-                    <View style={[styles.sentBadge, { borderColor: '#10B981' }]}>
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.sentBadge,
+                        { borderColor: '#10B981', opacity: pressed ? 0.6 : 1 },
+                      ]}
+                      onPress={() => onSendCharacters(demonPlayer!._id, bluffs)}
+                    >
                       <ThemedText style={styles.sentText}>Sent ✓</ThemedText>
-                    </View>
+                    </Pressable>
                   ) : (
                     <Pressable
                       style={({ pressed }) => [
@@ -425,6 +504,12 @@ export function TodoTab({
             <ThemedText style={[styles.sectionTitle, { color: colors.icon }]}>
               {round === 1 ? 'FIRST NIGHT REMINDERS' : 'NIGHT REMINDERS'}
             </ThemedText>
+            <Pressable
+              style={({ pressed }) => [{ opacity: pressed ? 0.6 : 1 }]}
+              onPress={() => setClearedReminderIds((prev) => new Set([...prev, ...visibleReminders.map((r) => r.characterId)]))}
+            >
+              <ThemedText style={[styles.clearAllText, { color: colors.icon }]}>Clear All</ThemedText>
+            </Pressable>
           </View>
           {visibleReminders.map(({ characterId, characterName, ability, reminderText, player, nightOrder }) => {
             return (
@@ -505,6 +590,9 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
   },
   sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 7,
   },
@@ -512,6 +600,15 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 1,
+  },
+  clearAllText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  sectionHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
   },
   row: {
     flexDirection: 'row',

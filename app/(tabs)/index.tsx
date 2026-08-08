@@ -1,5 +1,5 @@
-import { useRouter } from 'expo-router';
 import { useMutation, useQuery } from 'convex/react';
+import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
   Alert,
@@ -12,9 +12,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { api } from '@/convex/_generated/api';
 import { ThemedText } from '@/components/themed-text';
 import { Colors } from '@/constants/theme';
+import { api } from '@/convex/_generated/api';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useDeviceId } from '@/hooks/use-device-id';
 
@@ -108,7 +108,7 @@ export default function HomeScreen() {
         <View style={styles.container}>
           <View style={styles.header}>
             <ThemedText type="title" style={styles.title}>
-              Sticky Watchtower
+              Bloody Belfry
             </ThemedText>
           </View>
 

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, SectionList, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, ScrollView, SectionList, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useMutation } from 'convex/react';
 
@@ -37,12 +37,15 @@ function applyAdj(base: BagComposition, adj: number): BagComposition {
 
 const BAG_TEAMS = ['townsfolk', 'outsider', 'minion', 'demon'] as const;
 type BagTeam = (typeof BAG_TEAMS)[number];
+type SectionTeam = BagTeam | 'traveller';
+const SELECTABLE_TEAMS = [...BAG_TEAMS, 'traveller'] as const;
 
-const TEAM_LABEL: Record<BagTeam, string> = {
+const TEAM_LABEL: Record<SectionTeam, string> = {
   townsfolk: 'Townsfolk',
   outsider: 'Outsider',
   minion: 'Minion',
   demon: 'Demon',
+  traveller: 'Traveller',
 };
 
 const TEAM_COLOR: Record<string, string> = {
@@ -50,11 +53,14 @@ const TEAM_COLOR: Record<string, string> = {
   outsider: '#6366F1',
   minion: '#F97316',
   demon: '#EF4444',
+  traveller: '#10B981',
 };
 
 const BLUFF_COLOR = '#F59E0B';
 
-type SectionData = { title: BagTeam; data: Character[]; required: number };
+// Travellers aren't part of the seat-count formula — required stays null so
+// they're shown as an optional "N selected" section instead of "N / required".
+type SectionData = { title: SectionTeam; data: Character[]; required: number | null };
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
@@ -85,6 +91,7 @@ export function BagTab({
   const [outsiderAdj, setOutsiderAdj] = useState(0);
   const [saving, setSaving] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [chartVisible, setChartVisible] = useState(false);
 
   function toggleSection(key: string) {
     setCollapsed((prev) => {
@@ -103,14 +110,22 @@ export function BagTab({
 
   const scriptSet = new Set(script);
 
-  const sections: SectionData[] = BAG_TEAMS
+  const requiredSections: SectionData[] = BAG_TEAMS
     .map((team) => ({
-      title: team,
-      required: comp[team],
+      title: team as SectionTeam,
+      required: comp[team] as number | null,
       data: characters.filter((c) => c.team === team && scriptSet.has(c.id))
         .sort((a, b) => a.name.localeCompare(b.name)),
     }))
     .filter((s) => s.data.length > 0);
+
+  const travellerData = characters
+    .filter((c) => c.team === 'traveller' && scriptSet.has(c.id))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const sections: SectionData[] = [
+    ...requiredSections,
+    ...(travellerData.length > 0 ? [{ title: 'traveller' as SectionTeam, required: null, data: travellerData }] : []),
+  ];
 
   // Good chars from script not already in the bag — valid bluff pool
   const bluffPool = characters.filter(
@@ -120,15 +135,20 @@ export function BagTab({
   function handleShuffle() {
     const next = new Set<string>();
     for (const section of sections) {
+      if (section.required === null) continue; // travellers: leave to the storyteller's manual pick
       const pool = [...section.data];
       for (let i = pool.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [pool[i], pool[j]] = [pool[j], pool[i]];
       }
-      const needed = comp[section.title];
+      const needed = section.required;
       for (let i = 0; i < Math.min(needed, pool.length); i++) {
         next.add(pool[i].id);
       }
+    }
+    // Preserve any travellers already chosen — shuffle only touches the core bag
+    for (const id of selected) {
+      if (characterMap.get(id)?.team === 'traveller') next.add(id);
     }
     setSelected(next);
 
@@ -168,14 +188,15 @@ export function BagTab({
     });
   }
 
-  function countFor(team: BagTeam) {
+  function countFor(team: SectionTeam) {
     return sections
       .find((s) => s.title === team)
       ?.data.filter((c) => selected.has(c.id)).length ?? 0;
   }
 
-  const totalSelected = selected.size;
+  const totalSelected = BAG_TEAMS.reduce((sum, t) => sum + countFor(t), 0);
   const totalRequired = comp.townsfolk + comp.outsider + comp.minion + comp.demon;
+  const travellerSelected = countFor('traveller');
   const isComplete =
     BAG_TEAMS.every((t) => countFor(t) === comp[t]) && totalSelected === totalRequired;
 
@@ -184,7 +205,7 @@ export function BagTab({
     try {
       const validIds = Array.from(selected).filter((id) => {
         const char = characterMap.get(id);
-        return char && (BAG_TEAMS as readonly string[]).includes(char.team) && scriptSet.has(id);
+        return char && (SELECTABLE_TEAMS as readonly string[]).includes(char.team) && scriptSet.has(id);
       });
       await setBag({ sessionId, bag: validIds });
       await setBluffs({ sessionId, bluffs: Array.from(bluffsSelected) });
@@ -216,9 +237,18 @@ export function BagTab({
         stickySectionHeadersEnabled
         ListHeaderComponent={
           <View style={[styles.listHeader, { backgroundColor: colors.background, borderBottomColor: borderColor }]}>
-            <ThemedText style={[styles.compTitle, { color: colors.text }]}>
-              {seatCount} Players
-            </ThemedText>
+            <View style={styles.titleRow}>
+              <ThemedText style={[styles.compTitle, { color: colors.text }]}>
+                {seatCount} Players
+              </ThemedText>
+              <Pressable
+                style={({ pressed }) => [styles.chartBtn, { borderColor: colors.icon, opacity: pressed ? 0.6 : 1 }]}
+                onPress={() => setChartVisible(true)}
+              >
+                <Ionicons name="grid-outline" size={14} color={colors.icon} />
+                <ThemedText style={[styles.chartBtnText, { color: colors.icon }]}>Chart</ThemedText>
+              </Pressable>
+            </View>
             <View style={styles.compRow}>
               <ThemedText style={[styles.compChip, { color: TEAM_COLOR.townsfolk }]}>
                 {comp.townsfolk} Townsfolk
@@ -254,7 +284,7 @@ export function BagTab({
         renderSectionHeader={({ section }) => {
           const count = countFor(section.title);
           const accent = TEAM_COLOR[section.title];
-          const done = count === section.required;
+          const done = section.required !== null && count === section.required;
           const isCollapsed = collapsed.has(section.title);
           return (
             <Pressable
@@ -266,7 +296,7 @@ export function BagTab({
               </ThemedText>
               <View style={styles.sectionRight}>
                 <ThemedText style={[styles.sectionCount, { color: done ? accent : colors.icon }]}>
-                  {count} / {section.required}{done ? ' ✓' : ''}
+                  {section.required !== null ? `${count} / ${section.required}${done ? ' ✓' : ''}` : `${count} selected`}
                 </ThemedText>
                 <Ionicons
                   name={isCollapsed ? 'chevron-forward' : 'chevron-down'}
@@ -279,7 +309,7 @@ export function BagTab({
         }}
         renderItem={({ item }) => {
           const isSelected = selected.has(item.id);
-          const team = item.team as BagTeam;
+          const team = item.team as SectionTeam;
           return (
             <Pressable
               style={({ pressed }) => [
@@ -370,7 +400,7 @@ export function BagTab({
       <View style={[styles.saveBar, { borderTopColor: borderColor, backgroundColor: colors.background }]}>
         {isComplete ? (
           <ThemedText style={[styles.statusText, { color: '#10B981' }]}>
-            Bag complete ✓{bluffsSelected.size > 0 ? ` · ${bluffsSelected.size} bluff${bluffsSelected.size !== 1 ? 's' : ''}` : ''}
+            Bag complete ✓{bluffsSelected.size > 0 ? ` · ${bluffsSelected.size} bluff${bluffsSelected.size !== 1 ? 's' : ''}` : ''}{travellerSelected > 0 ? ` · ${travellerSelected} traveller${travellerSelected !== 1 ? 's' : ''}` : ''}
           </ThemedText>
         ) : (
           <ThemedText style={[styles.statusText, { color: colors.icon }]}>
@@ -395,6 +425,52 @@ export function BagTab({
           </Pressable>
         </View>
       </View>
+
+      {/* ── Composition chart modal ─────────────────────────────────── */}
+      <Modal visible={chartVisible} transparent animationType="fade">
+        <Pressable style={styles.chartOverlay} onPress={() => setChartVisible(false)}>
+          <Pressable style={[styles.chartBox, { backgroundColor: colors.background }]}>
+            <ThemedText style={[styles.compTitle, { color: colors.text }]}>Character Counts</ThemedText>
+            <ScrollView showsVerticalScrollIndicator={false} style={{ width: '100%' }}>
+              <View style={[styles.chartRow, { borderBottomColor: borderColor }]}>
+                <ThemedText style={[styles.chartHeaderCell, { color: colors.icon }]}>Players</ThemedText>
+                <ThemedText style={[styles.chartHeaderCell, { color: TEAM_COLOR.townsfolk }]}>Town</ThemedText>
+                <ThemedText style={[styles.chartHeaderCell, { color: TEAM_COLOR.outsider }]}>Out</ThemedText>
+                <ThemedText style={[styles.chartHeaderCell, { color: TEAM_COLOR.minion }]}>Min</ThemedText>
+                <ThemedText style={[styles.chartHeaderCell, { color: TEAM_COLOR.demon }]}>Dem</ThemedText>
+              </View>
+              {Array.from({ length: 11 }, (_, i) => i + 5).map((n) => {
+                const row = getBaseComposition(n);
+                const isCurrent = n === seatCount;
+                return (
+                  <View
+                    key={n}
+                    style={[
+                      styles.chartRow,
+                      { borderBottomColor: borderColor },
+                      isCurrent && { backgroundColor: colorScheme === 'dark' ? '#1a2230' : '#f0f7fc' },
+                    ]}
+                  >
+                    <ThemedText style={[styles.chartCell, { color: colors.text, fontWeight: isCurrent ? '800' : '600' }]}>
+                      {n}
+                    </ThemedText>
+                    <ThemedText style={[styles.chartCell, { color: colors.text }]}>{row.townsfolk}</ThemedText>
+                    <ThemedText style={[styles.chartCell, { color: colors.text }]}>{row.outsider}</ThemedText>
+                    <ThemedText style={[styles.chartCell, { color: colors.text }]}>{row.minion}</ThemedText>
+                    <ThemedText style={[styles.chartCell, { color: colors.text }]}>{row.demon}</ThemedText>
+                  </View>
+                );
+              })}
+            </ScrollView>
+            <Pressable
+              style={[styles.chartCloseBtn, { borderColor: colors.icon }]}
+              onPress={() => setChartVisible(false)}
+            >
+              <ThemedText style={{ color: colors.text, fontWeight: '600' }}>Close</ThemedText>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -424,6 +500,21 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   compTitle: { fontSize: 17, fontWeight: '700' },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  chartBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  chartBtnText: { fontSize: 12, fontWeight: '600' },
   compRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -501,4 +592,45 @@ const styles = StyleSheet.create({
   },
   saveBtnDisabled: { opacity: 0.4 },
   saveBtnText: { color: '#fff', fontSize: 14, fontWeight: '700' },
+
+  // Composition chart modal
+  chartOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 32,
+  },
+  chartBox: {
+    width: '100%',
+    maxWidth: 360,
+    maxHeight: '80%',
+    borderRadius: 16,
+    padding: 20,
+    gap: 12,
+  },
+  chartRow: {
+    flexDirection: 'row',
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  chartHeaderCell: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    textAlign: 'center',
+  },
+  chartCell: {
+    flex: 1,
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  chartCloseBtn: {
+    alignSelf: 'stretch',
+    paddingVertical: 12,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    alignItems: 'center',
+  },
 });
