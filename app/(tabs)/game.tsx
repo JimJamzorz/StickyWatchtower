@@ -104,6 +104,7 @@ type PlayerRecord = {
   isRevealed?: boolean;
   markedForDeath?: boolean;
   ghostVoteUsed?: boolean;
+  isSeatFiller?: boolean;
 };
 
 // ─── FilledSeat ───────────────────────────────────────────────────────────────
@@ -479,6 +480,7 @@ export default function LobbyScreen() {
 
   const setSeatCount = useMutation(api.sessions.setSeatCount);
   const claimSeat = useMutation(api.sessions.claimSeat);
+  const leaveSeat = useMutation(api.sessions.leaveSeat);
   const leaveSession = useMutation(api.sessions.leaveSession);
   const addSeatFiller = useMutation(api.sessions.addSeatFiller);
   const startGame = useMutation(api.sessions.startGame);
@@ -576,6 +578,16 @@ export default function LobbyScreen() {
   const voteThreshold = Math.floor(livingCount / 2) + 1;
 
   async function handleStartGame() {
+    const scriptFabled = (session?.script ?? []).filter((id) => {
+      const char = charMap.get(id);
+      return char && (char.team === 'fabled' || char.team === 'loric');
+    });
+    if (scriptFabled.length > 0) {
+      const merged = new Set([...activeFabled, ...scriptFabled]);
+      if (merged.size !== activeFabled.length) {
+        await setFabled({ sessionId: sessionId as Id<'sessions'>, fabled: Array.from(merged) });
+      }
+    }
     await startGame({ sessionId: sessionId as Id<'sessions'> });
   }
 
@@ -619,6 +631,11 @@ export default function LobbyScreen() {
     } catch {
       Alert.alert('Seat taken', 'That seat was just taken by someone else — pick another.');
     }
+  }
+
+  async function handleLeaveSeat() {
+    if (!userId) return;
+    await leaveSeat({ userId: userId as Id<'users'> });
   }
 
   // Navigate home if kicked
@@ -2392,22 +2409,26 @@ export default function LobbyScreen() {
             <ThemedText style={[styles.actionSheetName, { color: colors.text }]}>
               {playerMenuTarget?.displayName}
             </ThemedText>
-            <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
-            <Pressable
-              style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
-              onPress={() => {
-                const target = playerMenuTarget;
-                setPlayerMenuTarget(null);
-                setMessagingPlayer(target);
-                setMessageText('');
-                setMessageIncludePoint(false);
-                setMessagePointSeats(new Set());
-                setMessageCharacterIds([]);
-              }}
-            >
-              <Ionicons name="chatbubble-outline" size={20} color={colors.tint} />
-              <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>Message</ThemedText>
-            </Pressable>
+            {!playerMenuTarget?.isSeatFiller && (
+              <>
+                <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+                <Pressable
+                  style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+                  onPress={() => {
+                    const target = playerMenuTarget;
+                    setPlayerMenuTarget(null);
+                    setMessagingPlayer(target);
+                    setMessageText('');
+                    setMessageIncludePoint(false);
+                    setMessagePointSeats(new Set());
+                    setMessageCharacterIds([]);
+                  }}
+                >
+                  <Ionicons name="chatbubble-outline" size={20} color={colors.tint} />
+                  <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>Message</ThemedText>
+                </Pressable>
+              </>
+            )}
             <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
             <Pressable
               style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
@@ -2439,6 +2460,21 @@ export default function LobbyScreen() {
                 >
                   <Ionicons name="information-circle-outline" size={20} color={colors.tint} />
                   <ThemedText style={[styles.actionRowText, { color: colors.tint }]}>View Character</ThemedText>
+                </Pressable>
+              </>
+            )}
+            {playerMenuTarget?._id === userId && (
+              <>
+                <View style={[styles.actionDivider, { backgroundColor: colorScheme === 'dark' ? '#2a2d30' : '#e0e0e0' }]} />
+                <Pressable
+                  style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+                  onPress={() => {
+                    setPlayerMenuTarget(null);
+                    handleLeaveSeat();
+                  }}
+                >
+                  <Ionicons name="exit-outline" size={20} color="#EF4444" />
+                  <ThemedText style={[styles.actionRowText, { color: '#EF4444' }]}>Leave Seat</ThemedText>
                 </Pressable>
               </>
             )}

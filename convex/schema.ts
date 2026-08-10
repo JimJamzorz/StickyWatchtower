@@ -82,6 +82,7 @@ export default defineSchema({
     isRevealed: v.optional(v.boolean()),
     markedForDeath: v.optional(v.boolean()),
     ghostVoteUsed: v.optional(v.boolean()),
+    isSeatFiller: v.optional(v.boolean()),
   }).index("by_session", ["sessionId"])
     .index("by_device", ["deviceId"]),
 });

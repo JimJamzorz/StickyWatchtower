@@ -181,6 +181,20 @@ export const claimSeat = mutation({
   },
 });
 
+export const leaveSeat = mutation({
+  args: {
+    userId: v.id("users"),
+  },
+  returns: v.null(),
+  handler: async (ctx, { userId }) => {
+    const user = await ctx.db.get(userId);
+    if (!user) throw new Error("User not found");
+    if (user.seatIndex === undefined) throw new Error("Not seated");
+    await ctx.db.patch(userId, { seatIndex: undefined });
+    return null;
+  },
+});
+
 export const getSessionById = query({
   args: {
     sessionId: v.id("sessions"),
@@ -292,6 +306,7 @@ export const listPlayers = query({
       isRevealed: v.optional(v.boolean()),
       markedForDeath: v.optional(v.boolean()),
       ghostVoteUsed: v.optional(v.boolean()),
+      isSeatFiller: v.optional(v.boolean()),
     }),
   ),
   handler: async (ctx, { sessionId, userId, deviceId }): Promise<Doc<"users">[]> => {
@@ -317,6 +332,7 @@ export const listPlayers = query({
       isDead: p.isDead,
       isRevealed: p.isRevealed,
       ghostVoteUsed: p.ghostVoteUsed,
+      isSeatFiller: p.isSeatFiller,
     }));
   },
 });
@@ -699,7 +715,7 @@ export const addSeatFiller = mutation({
     if (players.some((p) => p.seatIndex === seatIndex))
       throw new Error("Seat already taken");
 
-    await ctx.db.insert("users", { displayName, sessionId, isStoryteller: false, seatIndex });
+    await ctx.db.insert("users", { displayName, sessionId, isStoryteller: false, seatIndex, isSeatFiller: true });
     return null;
   },
 });
